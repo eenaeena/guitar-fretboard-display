@@ -1,0 +1,1480 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ギター指板ビジュアライザー (Guitar Fretboard Visualizer)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0f1117;
+      --card: #181b24;
+      --foreground: #f3f4f6;
+      --muted-foreground: #9ca3af;
+      --border: #2e3446;
+      --primary: #f59e0b;
+      --primary-foreground: #0f1117;
+    }
+    html.light {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --border: #cbd5e1;
+      --primary: #d97706;
+      --primary-foreground: #ffffff;
+    }
+    body {
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+      margin: 0;
+    }
+    .fretboard-scroll::-webkit-scrollbar {
+      height: 6px;
+    }
+    .fretboard-scroll::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 3px;
+    }
+    .string-line {
+      pointer-events: none;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.45);
+    }
+    .note-btn {
+      transition: transform 0.08s ease, opacity 0.1s ease, background-color 0.1s ease;
+    }
+    .note-btn:active {
+      transform: scale(0.88);
+    }
+    .fret-cell {
+      transition: background-color 0.08s ease;
+    }
+    .board-window-active .fret-cell.is-fret-dimmed {
+      background-color: rgba(0, 0, 0, 0.72) !important;
+    }
+    .board-window-active .fret-cell.is-fret-dimmed .note-btn {
+      opacity: 0.08 !important;
+    }
+    .board-window-active .fret-num.is-fret-dimmed {
+      opacity: 0.25;
+    }
+    .board-window-active .fret-num.is-fret-spotlight {
+      color: #fbbf24;
+      font-weight: 700;
+    }
+    @keyframes pulse-ring {
+      0% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.75); }
+      100% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0); }
+    }
+    .playing {
+      animation: pulse-ring 0.4s ease-out;
+    }
+  </style>
+</head>
+<body class="antialiased min-h-screen p-3 sm:p-6 select-none flex flex-col items-center">
+  <div class="w-full max-w-6xl bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded-xl p-3.5 sm:p-5 shadow-lg flex flex-col gap-2.5">
+    
+    <!-- Row 1: Header & Global Settings -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
+        <h1 class="text-[var(--foreground)] font-bold text-sm sm:text-base">🎸 ギター指板マップ</h1>
+        <span id="active-mode-badge" class="text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-semibold border border-amber-500/30">
+          C (R-3-5)
+        </span>
+        <span id="hover-status-badge" class="hidden text-xs px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">
+          [8, 5, 5, 5, 7, 8]
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <!-- Root / Key Selector -->
+        <label class="flex items-center gap-1 text-[var(--muted-foreground)]">
+          <span>Key/Root:</span>
+          <select id="root-select" class="bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] rounded px-2 py-1 text-xs font-semibold focus:outline-none cursor-pointer">
+            <option value="0">C</option>
+            <option value="1">C# / Db</option>
+            <option value="2">D</option>
+            <option value="3">Eb / D#</option>
+            <option value="4">E</option>
+            <option value="5">F</option>
+            <option value="6">F# / Gb</option>
+            <option value="7">G</option>
+            <option value="8">Ab / G#</option>
+            <option value="9">A</option>
+            <option value="10">Bb / A#</option>
+            <option value="11">B</option>
+          </select>
+        </label>
+
+        <!-- Hover Behavior Mode (コード表示 / 5F表示 / ホバー音名・度数) -->
+        <div class="inline-flex rounded border border-[var(--border)] overflow-hidden" title="指板マウスオーバー時の表示方式">
+          <button id="btn-hover-chord" class="px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">コード表示(4F移動)</button>
+          <button id="btn-hover-5f" class="px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">5F表示</button>
+          <button id="btn-hover-inspect" class="px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">ホバー音名・度数</button>
+        </div>
+
+        <!-- Label Mode -->
+        <div class="inline-flex rounded border border-[var(--border)] overflow-hidden">
+          <button id="btn-label-note" class="px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">音名</button>
+          <button id="btn-label-interval" class="px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">度数</button>
+        </div>
+
+        <!-- Fret Count Toggle -->
+        <div class="inline-flex rounded border border-[var(--border)] overflow-hidden">
+          <button id="btn-frets-15" class="px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">15F</button>
+          <button id="btn-frets-22" class="px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">22F</button>
+        </div>
+
+        <!-- Theme Toggle (Dark / Light) -->
+        <button id="btn-theme" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] text-xs" title="背景テーマ切替">
+          🌙/☀️
+        </button>
+      </div>
+    </div>
+
+    <!-- Row 2: Note Count / Mode Selector Bar -->
+    <div class="flex flex-wrap items-center gap-1.5 bg-[var(--background)]/60 p-1.5 rounded-lg border border-[var(--border)]">
+      <button data-mode="1" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        1音
+      </button>
+      <button data-mode="2" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        2音(R+音)
+      </button>
+      <button data-mode="3" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        3音(トライアド)
+      </button>
+      <button data-mode="4" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        4音(7th)
+      </button>
+      <button data-mode="small3" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        スモールボイシング3音
+      </button>
+      <button data-mode="small4" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        スモールボイシング4音
+      </button>
+      <button data-mode="5" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        5音(ペンタ)
+      </button>
+      <button data-mode="7" class="mode-btn px-2 py-1 rounded text-xs font-medium transition">
+        7音(各種スケール)
+      </button>
+    </div>
+
+    <!-- Fretboard Container -->
+    <div class="fretboard-scroll overflow-x-auto py-0.5">
+      <div id="fretboard-wrapper" class="min-w-[600px]">
+        <!-- Fret Numbers Top -->
+        <div id="fret-numbers" class="grid text-center text-xs text-[var(--muted-foreground)] font-mono leading-tight mb-1"></div>
+
+        <!-- Wood Board -->
+        <div id="board" class="relative rounded-lg overflow-hidden border-2 border-[#3e2723] shadow-inner"
+             style="background: linear-gradient(180deg, #3b2314 0%, #2a180d 50%, #3b2314 100%);">
+          <!-- Inlay Dots Layer -->
+          <div id="inlays-layer" class="absolute inset-0 grid pointer-events-none"></div>
+          <!-- Strings & Frets Grid -->
+          <div id="strings-container" class="relative z-10 flex flex-col"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dynamic Palette (Outside Fretboard Map) -->
+    <div id="palette-box" class="bg-[var(--background)]/60 border border-[var(--border)] rounded-lg p-2.5 flex flex-col gap-1.5">
+      <div id="palette-row-1" class="flex flex-wrap items-center gap-1.5">
+        <span id="palette-label-1" class="text-xs font-semibold text-[var(--muted-foreground)] min-w-[100px] shrink-0"></span>
+        <div id="palette-items-1" class="flex flex-wrap items-center gap-1"></div>
+      </div>
+      <div id="palette-row-2" class="flex flex-wrap items-center gap-1.5">
+        <span id="palette-label-2" class="text-xs font-semibold text-[var(--muted-foreground)] min-w-[100px] shrink-0"></span>
+        <div id="palette-items-2" class="flex flex-wrap items-center gap-1"></div>
+      </div>
+    </div>
+
+    <!-- Compact Legend & Info Footer -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)] pt-0.5">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>
+          <span>R</span>
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block"></span>
+          <span>3rd/4th</span>
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 inline-block"></span>
+          <span>5th</span>
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span>
+          <span>7th/コードTension</span>
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span>
+          <span>2nd/4th/6th(スケール音)</span>
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full border border-dashed border-amber-400/80 inline-block"></span>
+          <span>省略R</span>
+        </span>
+      </div>
+      <div id="note-info" class="font-mono text-xs text-[var(--foreground)]">
+        1F移動ごとに4F窓を更新 ／ クリックでミュート(x)バリエーション切替＆試聴 🔊
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+    // Standard 1-octave scale degrees
+    const DEFAULT_INTERVAL_NAMES = ['R', 'b2', '2', 'b3', '3', '4', 'b5', '5', 'b6', '6', 'b7', '7'];
+
+    // Standard tuning 1st (high E, index 0) to 6th (low E, index 5)
+    const STRINGS = [
+      { idx: 0, num: 1, name: '1弦(E)', midi: 64, gauge: 1.1 },
+      { idx: 1, num: 2, name: '2弦(B)', midi: 59, gauge: 1.5 },
+      { idx: 2, num: 3, name: '3弦(G)', midi: 55, gauge: 1.9 },
+      { idx: 3, num: 4, name: '4弦(D)', midi: 50, gauge: 2.4 },
+      { idx: 4, num: 5, name: '5弦(A)', midi: 45, gauge: 3.0 },
+      { idx: 5, num: 6, name: '6弦(E)', midi: 40, gauge: 3.6 }
+    ];
+
+    // 3音 (Triads)
+    const TRIAD_TYPES = [
+      { key: 'maj',   suffix: '',      desc: 'R-3-5',    intervals: [0, 4, 7], core: [0, 4] },
+      { key: 'min',   suffix: 'm',     desc: 'R-b3-5',   intervals: [0, 3, 7], core: [0, 3] },
+      { key: 'sus4',  suffix: 'sus4',  desc: 'R-4-5',    intervals: [0, 5, 7], core: [0, 5] },
+      { key: 'sus2',  suffix: 'sus2',  desc: 'R-2-5',    intervals: [0, 2, 7], core: [0, 2] },
+      { key: 'dim',   suffix: 'dim',   desc: 'R-b3-b5',  intervals: [0, 3, 6], core: [0, 3] },
+      { key: 'aug',   suffix: 'aug',   desc: 'R-3-#5',   intervals: [0, 4, 8], core: [0, 4], labels: {8: '#5'} }
+    ];
+
+    const DIATONIC_TRIADS = [
+      { offset: 0,  type: 'maj' },
+      { offset: 2,  type: 'min' },
+      { offset: 4,  type: 'min' },
+      { offset: 5,  type: 'maj' },
+      { offset: 7,  type: 'maj' },
+      { offset: 9,  type: 'min' },
+      { offset: 11, type: 'dim' }
+    ];
+
+    // 4音 (7th / 6th / add9)
+    const SEVENTH_TYPES = [
+      { key: '7',     suffix: '7',     desc: 'R-3-5-b7',   intervals: [0, 4, 7, 10], core: [0, 4, 10] },
+      { key: 'M7',    suffix: 'M7',    desc: 'R-3-5-7',    intervals: [0, 4, 7, 11], core: [0, 4, 11] },
+      { key: 'm7',    suffix: 'm7',    desc: 'R-b3-5-b7',  intervals: [0, 3, 7, 10], core: [0, 3, 10] },
+      { key: 'mM7',   suffix: 'mM7',   desc: 'R-b3-5-7',   intervals: [0, 3, 7, 11], core: [0, 3, 11] },
+      { key: 'm7b5',  suffix: 'm7b5',  desc: 'R-b3-b5-b7', intervals: [0, 3, 6, 10], core: [0, 3, 10] },
+      { key: 'dim7',  suffix: 'dim7',  desc: 'R-b3-b5-bb7',intervals: [0, 3, 6, 9],  core: [0, 3, 9], labels: {9: 'bb7'} },
+      { key: '6',     suffix: '6',     desc: 'R-3-5-6',    intervals: [0, 4, 7, 9],  core: [0, 4, 9] },
+      { key: 'm6',    suffix: 'm6',    desc: 'R-b3-5-6',   intervals: [0, 3, 7, 9],  core: [0, 3, 9] },
+      { key: '7sus4', suffix: '7sus4', desc: 'R-4-5-b7',   intervals: [0, 5, 7, 10], core: [0, 5, 10] },
+      { key: 'add9',  suffix: 'add9',  desc: 'R-3-5-9',    intervals: [0, 2, 4, 7],  core: [0, 4, 7],  labels: {2: '9'} }
+    ];
+
+    const DIATONIC_7THS = [
+      { offset: 0,  type: 'M7' },
+      { offset: 2,  type: 'm7' },
+      { offset: 4,  type: 'm7' },
+      { offset: 5,  type: 'M7' },
+      { offset: 7,  type: '7' },
+      { offset: 9,  type: 'm7' },
+      { offset: 11, type: 'm7b5' }
+    ];
+
+    // スモールボイシング 3音
+    const SMALL_3_SHELL = [
+      { key: 's3_7omit5',   suffix: '7(omit5)',   desc: 'R-3-b7',   intervals: [0, 4, 10], core: [4, 10] },
+      { key: 's3_M7omit5',  suffix: 'M7(omit5)',  desc: 'R-3-7',    intervals: [0, 4, 11], core: [4, 11] },
+      { key: 's3_m7omit5',  suffix: 'm7(omit5)',  desc: 'R-b3-b7',  intervals: [0, 3, 10], core: [3, 10] },
+      { key: 's3_mM7omit5', suffix: 'mM7(omit5)', desc: 'R-b3-7',   intervals: [0, 3, 11], core: [3, 11] },
+      { key: 's3_6omit5',   suffix: '6(omit5)',   desc: 'R-3-6',    intervals: [0, 4, 9],  core: [4, 9] },
+      { key: 's3_m6omit5',  suffix: 'm6(omit5)',  desc: 'R-b3-6',   intervals: [0, 3, 9],  core: [3, 9] },
+      { key: 's3_maj',      suffix: '(Triad)',    desc: 'R-3-5',    intervals: [0, 4, 7],  core: [0, 4] },
+      { key: 's3_min',      suffix: 'm(Triad)',   desc: 'R-b3-5',   intervals: [0, 3, 7],  core: [0, 3] }
+    ];
+
+    const SMALL_3_ROOTLESS = [
+      { key: 's3_9noR5',    suffix: '9(noR/5)',    desc: '3-b7-9',   intervals: [4, 10, 2], core: [4, 10], rootless: true, labels: {2: '9'} },
+      { key: 's3_13noR5',   suffix: '13(noR/5)',   desc: '3-b7-13',  intervals: [4, 10, 9], core: [4, 10], rootless: true, labels: {9: '13'} },
+      { key: 's3_7s9noR5',  suffix: '7#9(noR/5)',  desc: '3-b7-#9',  intervals: [4, 10, 3], core: [4, 10], rootless: true, labels: {3: '#9'} },
+      { key: 's3_7b9noR5',  suffix: '7b9(noR/5)',  desc: '3-b7-b9',  intervals: [4, 10, 1], core: [4, 10], rootless: true, labels: {1: 'b9'} },
+      { key: 's3_7b13noR5', suffix: '7b13(noR/5)', desc: '3-b7-b13', intervals: [4, 10, 8], core: [4, 10], rootless: true, labels: {8: 'b13'} },
+      { key: 's3_M9noR5',   suffix: 'M9(noR/5)',   desc: '3-7-9',    intervals: [4, 11, 2], core: [4, 11], rootless: true, labels: {2: '9'} },
+      { key: 's3_m9noR5',   suffix: 'm9(noR/5)',   desc: 'b3-b7-9',  intervals: [3, 10, 2], core: [3, 10], rootless: true, labels: {2: '9'} },
+      { key: 's3_m11noR5',  suffix: 'm11(noR/5)',  desc: 'b3-b7-11', intervals: [3, 10, 5], core: [3, 10], rootless: true, labels: {5: '11'} },
+      { key: 's3_M7noR',    suffix: 'M7(noR)',     desc: '3-5-7',    intervals: [4, 7, 11], core: [4, 11], rootless: true },
+      { key: 's3_m7noR',    suffix: 'm7(noR)',     desc: 'b3-5-b7',  intervals: [3, 7, 10], core: [3, 10], rootless: true },
+      { key: 's3_7noR',     suffix: '7(noR)',      desc: '3-5-b7',   intervals: [4, 7, 10], core: [4, 10], rootless: true }
+    ];
+
+    const ALL_SMALL_3 = [...SMALL_3_SHELL, ...SMALL_3_ROOTLESS];
+
+    // スモールボイシング 4音
+    const SMALL_4_OMIT5 = [
+      { key: 's4_9omit5',   suffix: '9(omit5)',    desc: 'R-3-b7-9',   intervals: [0, 4, 10, 2], core: [0, 4, 10], labels: {2: '9'} },
+      { key: 's4_13omit5',  suffix: '13(omit5)',   desc: 'R-3-b7-13',  intervals: [0, 4, 10, 9], core: [0, 4, 10], labels: {9: '13'} },
+      { key: 's4_7s9omit5', suffix: '7#9(omit5)',  desc: 'R-3-b7-#9',  intervals: [0, 4, 10, 3], core: [0, 4, 10], labels: {3: '#9'} },
+      { key: 's4_7b9omit5', suffix: '7b9(omit5)',  desc: 'R-3-b7-b9',  intervals: [0, 4, 10, 1], core: [0, 4, 10], labels: {1: 'b9'} },
+      { key: 's4_7b13omit5',suffix: '7b13(omit5)', desc: 'R-3-b7-b13', intervals: [0, 4, 10, 8], core: [0, 4, 10], labels: {8: 'b13'} },
+      { key: 's4_M9omit5',  suffix: 'M9(omit5)',   desc: 'R-3-7-9',    intervals: [0, 4, 11, 2], core: [0, 4, 11], labels: {2: '9'} },
+      { key: 's4_69omit5',  suffix: '69(omit5)',   desc: 'R-3-6-9',    intervals: [0, 4, 9, 2],  core: [0, 4, 9],  labels: {2: '9'} },
+      { key: 's4_m9omit5',  suffix: 'm9(omit5)',   desc: 'R-b3-b7-9',  intervals: [0, 3, 10, 2], core: [0, 3, 10], labels: {2: '9'} },
+      { key: 's4_m11omit5', suffix: 'm11(omit5)',  desc: 'R-b3-b7-11', intervals: [0, 3, 10, 5], core: [0, 3, 10], labels: {5: '11'} }
+    ];
+
+    const SMALL_4_ROOTLESS = [
+      { key: 's4_9noR',     suffix: '9(noR)',      sub: '=3度上m7b5', desc: '3-5-b7-9',    intervals: [4, 7, 10, 2], core: [4, 7, 10], rootless: true, labels: {2: '9'} },
+      { key: 's4_M9noR',    suffix: 'M9(noR)',     sub: '=3度上m7',   desc: '3-5-7-9',     intervals: [4, 7, 11, 2], core: [4, 7, 11], rootless: true, labels: {2: '9'} },
+      { key: 's4_m9noR',    suffix: 'm9(noR)',     sub: '=b3度上M7',  desc: 'b3-5-b7-9',   intervals: [3, 7, 10, 2], core: [3, 7, 10], rootless: true, labels: {2: '9'} },
+      { key: 's4_13noR',    suffix: '13(noR)',     sub: 'R/5抜き',    desc: '3-b7-9-13',   intervals: [4, 10, 2, 9], core: [4, 10, 2], rootless: true, labels: {2: '9', 9: '13'} },
+      { key: 's4_7b9noR',   suffix: '7b9(noR)',    sub: '=dim7',      desc: '3-5-b7-b9',   intervals: [4, 7, 10, 1], core: [4, 7, 10], rootless: true, labels: {1: 'b9'} },
+      { key: 's4_7altNoR',  suffix: '7alt(noR)',   sub: 'Alt4音',     desc: '3-b7-#9-b13', intervals: [4, 10, 3, 8], core: [4, 10, 3], rootless: true, labels: {3: '#9', 8: 'b13'} },
+      { key: 's4_m11noR',   suffix: 'm11(noR)',    sub: 'R/5抜き',    desc: 'b3-b7-9-11',  intervals: [3, 10, 2, 5], core: [3, 10, 5], rootless: true, labels: {2: '9', 5: '11'} },
+      { key: 's4_drop2_7',  suffix: '7(Drop2)',    sub: 'R-3-5-b7',   desc: 'R-3-5-b7',    intervals: [0, 4, 7, 10], core: [0, 4, 10] },
+      { key: 's4_drop2_m7', suffix: 'm7(Drop2)',   sub: 'R-b3-5-b7',  desc: 'R-b3-5-b7',   intervals: [0, 3, 7, 10], core: [0, 3, 10] }
+    ];
+
+    const ALL_SMALL_4 = [...SMALL_4_OMIT5, ...SMALL_4_ROOTLESS];
+
+    // 5音 (Pentatonic scales - pure scale degrees)
+    const PENTA_TYPES = [
+      { key: 'maj_penta',  name: 'メジャーペンタ',         desc: 'R-2-3-5-6',      intervals: [0, 2, 4, 7, 9],     core: [0, 2, 4, 7] },
+      { key: 'min_penta',  name: 'マイナーペンタ',         desc: 'R-b3-4-5-b7',    intervals: [0, 3, 5, 7, 10],    core: [0, 3, 5, 7] },
+      { key: 'mixo_penta', name: 'ミックソリディアンペンタ', desc: 'R-2-3-5-b7',   intervals: [0, 2, 4, 7, 10],    core: [0, 4, 7, 10] },
+      { key: 'dor_penta',  name: 'ドリアンペンタ',         desc: 'R-b3-4-5-6',     intervals: [0, 3, 5, 7, 9],     core: [0, 3, 7, 9] },
+      { key: 'm6_penta',   name: 'm6ペンタ',               desc: 'R-2-b3-5-6',     intervals: [0, 2, 3, 7, 9],     core: [0, 3, 7, 9] },
+      { key: 'blues_6',    name: 'ブルース(+b5)',          desc: 'R-b3-4-b5-5-b7', intervals: [0, 3, 5, 6, 7, 10], core: [0, 3, 5, 7, 10] }
+    ];
+
+    // 7音 (各種スケール - pure scale degrees)
+    const SCALE_DIATONIC = [
+      { key: 'ionian',     name: 'メジャー (Ionian)',       desc: 'R-2-3-4-5-6-7',      intervals: [0, 2, 4, 5, 7, 9, 11], labels: {} },
+      { key: 'aeolian',    name: 'ナチュラルm (Aeolian)',   desc: 'R-2-b3-4-5-b6-b7',   intervals: [0, 2, 3, 5, 7, 8, 10], labels: {} },
+      { key: 'dorian',     name: 'ドリアン (Dorian)',       desc: 'R-2-b3-4-5-6-b7',    intervals: [0, 2, 3, 5, 7, 9, 10], labels: {} },
+      { key: 'phrygian',   name: 'フリジアン (Phrygian)',   desc: 'R-b2-b3-4-5-b6-b7',  intervals: [0, 1, 3, 5, 7, 8, 10], labels: {} },
+      { key: 'lydian',     name: 'リディアン (Lydian)',     desc: 'R-2-3-#4-5-6-7',     intervals: [0, 2, 4, 6, 7, 9, 11], labels: {6: '#4'} },
+      { key: 'mixolydian', name: 'ミックソリディアン',      desc: 'R-2-3-4-5-6-b7',     intervals: [0, 2, 4, 5, 7, 9, 10], labels: {} },
+      { key: 'locrian',    name: 'ロクリアン (Locrian)',    desc: 'R-b2-b3-4-b5-b6-b7', intervals: [0, 1, 3, 5, 6, 8, 10], labels: {} }
+    ];
+
+    const SCALE_JAZZ_OTHER = [
+      { key: 'harm_min',   name: 'ハーモニックマイナー',    desc: 'R-2-b3-4-5-b6-7',     intervals: [0, 2, 3, 5, 7, 8, 11],       labels: {} },
+      { key: 'melo_min',   name: 'メロディックマイナー',    desc: 'R-2-b3-4-5-6-7',      intervals: [0, 2, 3, 5, 7, 9, 11],       labels: {} },
+      { key: 'lyd_b7',     name: 'リディアンb7',            desc: 'R-2-3-#4-5-6-b7',     intervals: [0, 2, 4, 6, 7, 9, 10],       labels: {6: '#4'} },
+      { key: 'altered',    name: 'オルタード (Altered)',    desc: 'R-b2-#2-3-b5-b6-b7',  intervals: [0, 1, 3, 4, 6, 8, 10],       labels: {3: '#2'} },
+      { key: 'hmp5b',      name: 'HMP5↓ (Phryg.Dom)',       desc: 'R-b2-3-4-5-b6-b7',    intervals: [0, 1, 4, 5, 7, 8, 10],       labels: {} },
+      { key: 'wholetone',  name: 'ホールトーン (6音)',      desc: 'R-2-3-#4-#5-b7',      intervals: [0, 2, 4, 6, 8, 10],          labels: {6: '#4', 8: '#5'} },
+      { key: 'con_dim',    name: 'コンディミ (8音 H-W)',    desc: 'R-b2-#2-3-#4-5-6-b7', intervals: [0, 1, 3, 4, 6, 7, 9, 10],    labels: {3: '#2', 6: '#4'} },
+      { key: 'dim_scale',  name: 'ディミニッシュ (8音 W-H)',desc: 'R-2-b3-4-b5-b6-6-7',  intervals: [0, 2, 3, 5, 6, 8, 9, 11],    labels: {} },
+      { key: 'chromatic',  name: '全音 (Chromatic 12音)',   desc: 'All 12 Notes',        intervals: [0,1,2,3,4,5,6,7,8,9,10,11], labels: {} }
+    ];
+
+    const ALL_SCALES_7 = [...SCALE_DIATONIC, ...SCALE_JAZZ_OTHER];
+
+    const SINGLE_INLAYS = [3, 5, 7, 9, 15, 17, 19, 21];
+    const DOUBLE_INLAYS = [12, 24];
+
+    let state = {
+      noteMode: '3',
+      hoverStyle: 'chord',
+      keyRoot: 0,
+      chordRoot: 0,
+      triadKey: 'maj',
+      seventhKey: '7',
+      small3Key: 's3_7omit5',
+      small4Key: 's4_9omit5',
+      pentaKey: 'min_penta',
+      scale7Key: 'ionian',
+      twoNoteInterval: 7,
+      singleNoteIndex: 0,
+      hoverNoteIndex: null,
+      hoverFret: null,
+      hoverStringIdx: null,
+      variationIdx: 0,
+      labelMode: 'note',
+      maxFret: 15
+    };
+
+    // Web Audio API synth
+    let audioCtx = null;
+    function ensureAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function triggerPluck(midi, delay = 0, gainLevel = 0.22) {
+      ensureAudio();
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      const now = audioCtx.currentTime + delay;
+
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+
+      osc1.type = 'triangle';
+      osc2.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.frequency.setValueAtTime(freq, now);
+      osc2.detune.setValueAtTime(3, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(freq * 5.5, now);
+      filter.frequency.exponentialRampToValueAtTime(freq * 1.4, now + 0.35);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(gainLevel, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.3);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 1.35);
+      osc2.stop(now + 1.35);
+    }
+
+    function playSingleNote(midi, stringName, fret, noteName, intervalName) {
+      triggerPluck(midi, 0, 0.25);
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      document.getElementById('note-info').textContent =
+        `${stringName} ${fret === 0 ? '開放' : fret + 'F'} : ${noteName} (度数: ${intervalName}, ${freq.toFixed(1)}Hz)`;
+    }
+
+    function formatVoicing1to6(voicingMap) {
+      const arr = [0, 1, 2, 3, 4, 5].map(s => voicingMap[s] !== undefined ? voicingMap[s] : 'x');
+      return `[${arr.join(', ')}]`;
+    }
+
+    function playVoicingCells(voicingMap, label, varInfo = '') {
+      const entries = Object.entries(voicingMap)
+        .map(([sIdx, f]) => ({ sIdx: parseInt(sIdx, 10), f }))
+        .sort((a, b) => b.sIdx - a.sIdx);
+
+      entries.forEach((item, i) => {
+        const midi = STRINGS[item.sIdx].midi + item.f;
+        triggerPluck(midi, i * 0.04, 0.16);
+      });
+
+      const str1to6 = formatVoicing1to6(voicingMap);
+      document.getElementById('note-info').textContent =
+        `${label} 1弦→6弦: ${str1to6} ${varInfo}`;
+    }
+
+    function playChordPreview(root, intervals, chordLabel, desc = '') {
+      const baseMidi = 48 + root;
+      intervals.forEach((iv, idx) => {
+        const lift = (iv < intervals[0] && idx > 0) ? 12 : 0;
+        triggerPluck(baseMidi + iv + lift, idx * 0.045, 0.16);
+      });
+      const noteNames = intervals.map(iv => NOTE_NAMES[(root + iv) % 12]).join('-');
+      document.getElementById('note-info').textContent =
+        `${chordLabel} ${desc ? '[' + desc + ']' : ''} 構成音: ${noteNames}`;
+    }
+
+    function getIntervalLabel(interval, customLabels) {
+      if (customLabels && customLabels[interval]) {
+        return customLabels[interval];
+      }
+      return DEFAULT_INTERVAL_NAMES[interval];
+    }
+
+    function estimateFingersRequired(noteList) {
+      const fretted = noteList.filter(n => n.f > 0);
+      if (fretted.length === 0) return 0;
+
+      const minFret = Math.min(...fretted.map(n => n.f));
+      const minFretStrings = fretted.filter(n => n.f === minFret).map(n => n.s);
+      const minS = Math.min(...minFretStrings);
+      const maxS = Math.max(...minFretStrings);
+
+      const hasOpenBetween = noteList.some(n => n.f === 0 && n.s >= minS && n.s <= maxS);
+      let fingers = hasOpenBetween ? minFretStrings.length : 1;
+
+      const higher = fretted.filter(n => n.f > minFret).sort((a, b) => a.f - b.f || a.s - b.s);
+      let i = 0;
+      while (i < higher.length) {
+        let j = i + 1;
+        while (j < higher.length && higher[j].f === higher[i].f && higher[j].s === higher[j - 1].s + 1) {
+          j++;
+        }
+        const runLen = j - i;
+        if (runLen >= 3) {
+          fingers += 2;
+        } else {
+          fingers += runLen;
+        }
+        i = j;
+      }
+      return fingers;
+    }
+
+    function solveStrict4FWindowChord(root, intervals, hoverStr, hoverFret, maxFret) {
+      const wStart = Math.max(0, Math.min(maxFret - 3, hoverFret - 1));
+      const wEnd = Math.min(maxFret, wStart + 3);
+
+      const candsPerStr = [];
+      for (let s = 0; s < 6; s++) {
+        const list = [];
+        for (let f = wStart; f <= wEnd; f++) {
+          const iv = ((STRINGS[s].midi + f) % 12 - root + 12) % 12;
+          if (intervals.includes(iv)) {
+            list.push({ s, f, iv });
+          }
+        }
+        candsPerStr.push(list);
+      }
+
+      let bestCombo = null;
+      let bestScore = 999999;
+
+      function dfs(sIdx, current) {
+        if (sIdx === 6) {
+          if (current.length === 0) return;
+          const presentIvs = new Set(current.map(c => c.iv));
+          let missing = 0;
+          for (const reqIv of intervals) {
+            if (!presentIvs.has(reqIv)) missing++;
+          }
+
+          const fingers = estimateFingersRequired(current);
+          const frets = current.map(c => c.f);
+          const minF = Math.min(...frets);
+          const maxF = Math.max(...frets);
+          const span = maxF - minF;
+          const barreCount = current.filter(c => c.f === minF && minF > 0).length;
+          const hasHoveredNote = current.some(c => c.s === hoverStr && c.f === hoverFret);
+
+          const score =
+            missing * 400 +
+            (fingers > 4 ? (fingers - 4) * 60 : fingers * 8) +
+            span * 3.0 -
+            barreCount * 4.0 -
+            (hasHoveredNote ? 5.0 : 0);
+
+          if (score < bestScore) {
+            bestScore = score;
+            bestCombo = [...current];
+          }
+          return;
+        }
+
+        if (candsPerStr[sIdx].length === 0) {
+          dfs(sIdx + 1, current);
+        } else {
+          for (const cand of candsPerStr[sIdx]) {
+            current.push(cand);
+            dfs(sIdx + 1, current);
+            current.pop();
+          }
+        }
+      }
+
+      dfs(0, []);
+
+      const baseMap = {};
+      const ivByStr = {};
+      if (bestCombo) {
+        bestCombo.forEach(c => {
+          baseMap[c.s] = c.f;
+          ivByStr[c.s] = c.iv;
+        });
+      }
+
+      const variations = [];
+      const seenKeys = new Set();
+
+      function addVariation(vMap, name) {
+        const key = [0, 1, 2, 3, 4, 5].map(s => vMap[s] !== undefined ? vMap[s] : 'x').join(',');
+        const count = Object.keys(vMap).length;
+        if (count >= 3 && !seenKeys.has(key)) {
+          seenKeys.add(key);
+          variations.push({ map: vMap, name });
+        }
+      }
+
+      addVariation({ ...baseMap }, '4F窓フル');
+
+      const rootStrings = [5, 4, 3].filter(s => baseMap[s] !== undefined && ivByStr[s] === 0);
+      if (rootStrings.length > 0) {
+        const lowestRootStr = rootStrings[0];
+        if (lowestRootStr < 5) {
+          const rootBassMap = { ...baseMap };
+          for (let s = 5; s > lowestRootStr; s--) {
+            delete rootBassMap[s];
+          }
+          addVariation(rootBassMap, `${lowestRootStr + 1}弦R最低音`);
+        }
+      }
+
+      const allFrets = Object.values(baseMap);
+      if (allFrets.length >= 5) {
+        const maxF = Math.max(...allFrets);
+        const minF = Math.min(...allFrets);
+        if (baseMap[0] === maxF && baseMap[5] === maxF && maxF > minF) {
+          const no1st = { ...baseMap };
+          delete no1st[0];
+          addVariation(no1st, '1弦ミュート');
+        }
+      }
+
+      const high4 = {};
+      [0, 1, 2, 3].forEach(s => { if (baseMap[s] !== undefined) high4[s] = baseMap[s]; });
+      if (Object.keys(high4).length < 3 && baseMap[4] !== undefined) high4[4] = baseMap[4];
+      addVariation(high4, '高音弦(1-4弦)');
+
+      const mid4 = {};
+      [1, 2, 3, 4].forEach(s => { if (baseMap[s] !== undefined) mid4[s] = baseMap[s]; });
+      addVariation(mid4, '中音弦(2-5弦)');
+
+      const low4 = {};
+      [2, 3, 4, 5].forEach(s => { if (baseMap[s] !== undefined) low4[s] = baseMap[s]; });
+      addVariation(low4, '低音弦(3-6弦)');
+
+      if (variations.length === 0) {
+        variations.push({ map: baseMap, name: '標準' });
+      }
+
+      return { variations, wStart, wEnd };
+    }
+
+    function solveSmallVoicingIn4FWindow(root, intervals, hoverStr, hoverFret, maxFret) {
+      const K = intervals.length;
+      const wStart = Math.max(0, Math.min(maxFret - 3, hoverFret - 1));
+      const wEnd = Math.min(maxFret, wStart + 3);
+
+      const candsByString = [];
+      for (let s = 0; s < 6; s++) {
+        const list = [];
+        for (let f = wStart; f <= wEnd; f++) {
+          const iv = ((STRINGS[s].midi + f) % 12 - root + 12) % 12;
+          if (intervals.includes(iv)) {
+            list.push({ s, f, iv });
+          }
+        }
+        candsByString.push(list);
+      }
+
+      const candidates = [];
+
+      function searchStrings(startStr, chosenNotes, usedIntervalsMask) {
+        if (chosenNotes.length === K) {
+          const frets = chosenNotes.map(n => n.f);
+          const strings = chosenNotes.map(n => n.s);
+          const minF = Math.min(...frets);
+          const maxF = Math.max(...frets);
+          const spanF = maxF - minF;
+          const minS = Math.min(...strings);
+          const maxS = Math.max(...strings);
+          const stringSpread = (maxS - minS) - (K - 1);
+
+          let strDist = 0;
+          let includesHoveredCell = false;
+          for (const n of chosenNotes) {
+            strDist += Math.abs(n.s - hoverStr);
+            if (n.s === hoverStr && n.f === hoverFret) includesHoveredCell = true;
+          }
+
+          const score =
+            spanF * 1.8 +
+            strDist * 1.5 +
+            stringSpread * 2.5 -
+            (includesHoveredCell ? 3.0 : 0);
+
+          const vMap = {};
+          chosenNotes.forEach(n => { vMap[n.s] = n.f; });
+          const strDesc = strings.map(s => (s + 1) + '弦').join('');
+          candidates.push({ map: vMap, name: strDesc, score });
+          return;
+        }
+
+        if (6 - startStr < K - chosenNotes.length) return;
+
+        for (let s = startStr; s < 6; s++) {
+          for (const cand of candsByString[s]) {
+            const ivIdx = intervals.indexOf(cand.iv);
+            if ((usedIntervalsMask & (1 << ivIdx)) !== 0) continue;
+            chosenNotes.push(cand);
+            searchStrings(s + 1, chosenNotes, usedIntervalsMask | (1 << ivIdx));
+            chosenNotes.pop();
+          }
+        }
+      }
+
+      searchStrings(0, [], 0);
+
+      if (candidates.length === 0) {
+        for (let s = 0; s < 6; s++) {
+          candsByString[s] = [];
+          for (let f = Math.max(0, wStart - 1); f <= Math.min(maxFret, wEnd + 1); f++) {
+            const iv = ((STRINGS[s].midi + f) % 12 - root + 12) % 12;
+            if (intervals.includes(iv)) {
+              candsByString[s].push({ s, f, iv });
+            }
+          }
+        }
+        searchStrings(0, [], 0);
+      }
+
+      candidates.sort((a, b) => a.score - b.score);
+
+      const unique = [];
+      const seen = new Set();
+      for (const c of candidates) {
+        const key = [0, 1, 2, 3, 4, 5].map(s => c.map[s] !== undefined ? c.map[s] : 'x').join(',');
+        if (!seen.has(key)) {
+          seen.add(key);
+          unique.push({ map: c.map, name: c.name });
+          if (unique.length >= 5) break;
+        }
+      }
+
+      const variations = unique.length > 0 ? unique : [{ map: {}, name: '' }];
+      return { variations, wStart, wEnd };
+    }
+
+    function getActiveDefinition() {
+      const mode = state.noteMode;
+      if (mode === '1') {
+        const target = state.hoverNoteIndex !== null ? state.hoverNoteIndex : state.singleNoteIndex;
+        const iv = (target - state.keyRoot + 12) % 12;
+        return {
+          root: state.keyRoot,
+          intervals: [iv],
+          core: [iv],
+          customLabels: {},
+          rootless: false,
+          label: `${NOTE_NAMES[target]}`,
+          desc: `Root ${NOTE_NAMES[state.keyRoot]} に対し ${DEFAULT_INTERVAL_NAMES[iv]}`
+        };
+      }
+      if (mode === '2') {
+        const hoveredIv = state.hoverNoteIndex !== null
+          ? (state.hoverNoteIndex - state.keyRoot + 12) % 12
+          : null;
+        const secondIv = hoveredIv !== null ? hoveredIv : state.twoNoteInterval;
+        const secondNote = NOTE_NAMES[(state.keyRoot + secondIv) % 12];
+        return {
+          root: state.keyRoot,
+          intervals: secondIv === 0 ? [0] : [0, secondIv],
+          core: [0],
+          customLabels: {},
+          rootless: false,
+          label: `${NOTE_NAMES[state.keyRoot]}+${secondNote}`,
+          desc: `R+${DEFAULT_INTERVAL_NAMES[secondIv]}`
+        };
+      }
+      if (mode === '3') {
+        const def = TRIAD_TYPES.find(t => t.key === state.triadKey) || TRIAD_TYPES[0];
+        return {
+          root: state.chordRoot,
+          intervals: def.intervals,
+          core: def.core,
+          customLabels: def.labels || {},
+          rootless: false,
+          label: `${NOTE_NAMES[state.chordRoot]}${def.suffix}`,
+          desc: def.desc
+        };
+      }
+      if (mode === '4') {
+        const def = SEVENTH_TYPES.find(t => t.key === state.seventhKey) || SEVENTH_TYPES[0];
+        return {
+          root: state.chordRoot,
+          intervals: def.intervals,
+          core: def.core,
+          customLabels: def.labels || {},
+          rootless: false,
+          label: `${NOTE_NAMES[state.chordRoot]}${def.suffix}`,
+          desc: def.desc
+        };
+      }
+      if (mode === 'small3') {
+        const def = ALL_SMALL_3.find(t => t.key === state.small3Key) || ALL_SMALL_3[0];
+        return {
+          root: state.chordRoot,
+          intervals: def.intervals,
+          core: def.core,
+          customLabels: def.labels || {},
+          rootless: !!def.rootless,
+          label: `${NOTE_NAMES[state.chordRoot]}${def.suffix}`,
+          desc: def.desc
+        };
+      }
+      if (mode === 'small4') {
+        const def = ALL_SMALL_4.find(t => t.key === state.small4Key) || ALL_SMALL_4[0];
+        return {
+          root: state.chordRoot,
+          intervals: def.intervals,
+          core: def.core,
+          customLabels: def.labels || {},
+          rootless: !!def.rootless,
+          label: `${NOTE_NAMES[state.chordRoot]}${def.suffix}`,
+          desc: def.desc
+        };
+      }
+      if (mode === '5') {
+        const def = PENTA_TYPES.find(t => t.key === state.pentaKey) || PENTA_TYPES[0];
+        return {
+          root: state.keyRoot,
+          intervals: def.intervals,
+          core: def.core,
+          customLabels: def.labels || {},
+          rootless: false,
+          label: `${NOTE_NAMES[state.keyRoot]} ${def.name}`,
+          desc: def.desc
+        };
+      }
+      const def = ALL_SCALES_7.find(t => t.key === state.scale7Key) || ALL_SCALES_7[0];
+      return {
+        root: state.keyRoot,
+        intervals: def.intervals,
+        core: def.intervals,
+        customLabels: def.labels || {},
+        rootless: false,
+        label: `${NOTE_NAMES[state.keyRoot]} ${def.name}`,
+        desc: def.desc
+      };
+    }
+
+    function renderModeButtons() {
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        const m = btn.dataset.mode;
+        if (m === state.noteMode) {
+          btn.className = 'mode-btn px-2 py-1 rounded text-xs font-bold bg-amber-500 text-slate-950 shadow-sm border border-amber-300 transition';
+        } else {
+          btn.className = 'mode-btn px-2 py-1 rounded text-xs font-medium bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] hover:border-amber-500/60 transition';
+        }
+      });
+    }
+
+    function createChip(label, isSelected, onClick, subText = '') {
+      const btn = document.createElement('button');
+      btn.className = isSelected
+        ? 'px-2 py-1 rounded text-xs font-bold bg-amber-500 text-slate-950 border border-amber-300 leading-none transition flex items-center gap-1'
+        : 'px-2 py-1 rounded text-xs font-medium bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] hover:border-amber-500/60 leading-none transition flex items-center gap-1';
+      if (subText) {
+        btn.innerHTML = `<span>${label}</span><span class="opacity-75 font-mono">${subText}</span>`;
+      } else {
+        btn.textContent = label;
+      }
+      btn.addEventListener('click', onClick);
+      return btn;
+    }
+
+    function renderPalette() {
+      const mode = state.noteMode;
+      const keyName = NOTE_NAMES[state.keyRoot];
+      const chordRootName = NOTE_NAMES[state.chordRoot];
+
+      const row2 = document.getElementById('palette-row-2');
+      const label1 = document.getElementById('palette-label-1');
+      const label2 = document.getElementById('palette-label-2');
+      const items1 = document.getElementById('palette-items-1');
+      const items2 = document.getElementById('palette-items-2');
+
+      items1.innerHTML = '';
+      items2.innerHTML = '';
+      row2.classList.remove('hidden');
+
+      if (mode === '1') {
+        label1.textContent = '1音 (全12音):';
+        NOTE_NAMES.forEach((n, idx) => {
+          const ivName = DEFAULT_INTERVAL_NAMES[(idx - state.keyRoot + 12) % 12];
+          items1.appendChild(createChip(n, state.singleNoteIndex === idx, () => {
+            state.singleNoteIndex = idx;
+            triggerPluck(48 + idx, 0, 0.24);
+            updateBoardAppearance();
+            renderPalette();
+          }, `(${ivName})`));
+        });
+        row2.classList.add('hidden');
+        return;
+      }
+
+      if (mode === '2') {
+        label1.textContent = `Key ${keyName} (R+音):`;
+        for (let iv = 1; iv < 12; iv++) {
+          const noteName = NOTE_NAMES[(state.keyRoot + iv) % 12];
+          const deg = DEFAULT_INTERVAL_NAMES[iv];
+          items1.appendChild(createChip(`${keyName}+${noteName}`, state.twoNoteInterval === iv, () => {
+            state.twoNoteInterval = iv;
+            playChordPreview(state.keyRoot, [0, iv], `${keyName}+${noteName}`, `R+${deg}`);
+            updateBoardAppearance();
+            renderPalette();
+          }, `[R+${deg}]`));
+        }
+        row2.classList.add('hidden');
+        return;
+      }
+
+      if (mode === '3') {
+        label1.textContent = `Key ${keyName} ダイアトニック:`;
+        DIATONIC_TRIADS.forEach(d => {
+          const cRoot = (state.keyRoot + d.offset) % 12;
+          const tDef = TRIAD_TYPES.find(t => t.key === d.type);
+          const label = `${NOTE_NAMES[cRoot]}${tDef.suffix}`;
+          const isSel = state.chordRoot === cRoot && state.triadKey === d.type;
+          items1.appendChild(createChip(label, isSel, () => {
+            state.chordRoot = cRoot;
+            state.triadKey = d.type;
+            state.variationIdx = 0;
+            playChordPreview(cRoot, tDef.intervals, label, tDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }));
+        });
+
+        label2.textContent = `${chordRootName} トライアド:`;
+        TRIAD_TYPES.forEach(tDef => {
+          const label = `${chordRootName}${tDef.suffix}`;
+          const isSel = state.triadKey === tDef.key;
+          items2.appendChild(createChip(label, isSel, () => {
+            state.triadKey = tDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, tDef.intervals, label, tDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${tDef.desc}]`));
+        });
+        return;
+      }
+
+      if (mode === '4') {
+        label1.textContent = `Key ${keyName} ダイアトニック:`;
+        DIATONIC_7THS.forEach(d => {
+          const cRoot = (state.keyRoot + d.offset) % 12;
+          const sDef = SEVENTH_TYPES.find(t => t.key === d.type);
+          const label = `${NOTE_NAMES[cRoot]}${sDef.suffix}`;
+          const isSel = state.chordRoot === cRoot && state.seventhKey === d.type;
+          items1.appendChild(createChip(label, isSel, () => {
+            state.chordRoot = cRoot;
+            state.seventhKey = d.type;
+            state.variationIdx = 0;
+            playChordPreview(cRoot, sDef.intervals, label, sDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }));
+        });
+
+        label2.textContent = `${chordRootName} 4音コード:`;
+        SEVENTH_TYPES.forEach(sDef => {
+          const label = `${chordRootName}${sDef.suffix}`;
+          const isSel = state.seventhKey === sDef.key;
+          items2.appendChild(createChip(label, isSel, () => {
+            state.seventhKey = sDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, sDef.intervals, label, sDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${sDef.desc}]`));
+        });
+        return;
+      }
+
+      if (mode === 'small3') {
+        label1.textContent = `${chordRootName} 5度抜き/基本3音:`;
+        SMALL_3_SHELL.forEach(jDef => {
+          const label = `${chordRootName}${jDef.suffix}`;
+          const isSel = state.small3Key === jDef.key;
+          items1.appendChild(createChip(label, isSel, () => {
+            state.small3Key = jDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, jDef.intervals, label, jDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${jDef.desc}]`));
+        });
+
+        label2.textContent = `${chordRootName} R抜き3音:`;
+        SMALL_3_ROOTLESS.forEach(jDef => {
+          const label = `${chordRootName}${jDef.suffix}`;
+          const isSel = state.small3Key === jDef.key;
+          items2.appendChild(createChip(label, isSel, () => {
+            state.small3Key = jDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, jDef.intervals, label, jDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${jDef.desc}]`));
+        });
+        return;
+      }
+
+      if (mode === 'small4') {
+        label1.textContent = `${chordRootName} 5度抜き4音:`;
+        SMALL_4_OMIT5.forEach(jDef => {
+          const label = `${chordRootName}${jDef.suffix}`;
+          const isSel = state.small4Key === jDef.key;
+          items1.appendChild(createChip(label, isSel, () => {
+            state.small4Key = jDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, jDef.intervals, label, jDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${jDef.desc}]`));
+        });
+
+        label2.textContent = `${chordRootName} R抜き/代理4音:`;
+        SMALL_4_ROOTLESS.forEach(jDef => {
+          const label = `${chordRootName}${jDef.suffix}`;
+          const isSel = state.small4Key === jDef.key;
+          items2.appendChild(createChip(label, isSel, () => {
+            state.small4Key = jDef.key;
+            state.variationIdx = 0;
+            playChordPreview(state.chordRoot, jDef.intervals, label, jDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${jDef.desc}]`));
+        });
+        return;
+      }
+
+      if (mode === '5') {
+        label1.textContent = `${keyName} ペンタ一覧:`;
+        PENTA_TYPES.forEach(pDef => {
+          const isSel = state.pentaKey === pDef.key;
+          items1.appendChild(createChip(`${keyName} ${pDef.name}`, isSel, () => {
+            state.pentaKey = pDef.key;
+            playChordPreview(state.keyRoot, pDef.intervals, `${keyName} ${pDef.name}`, pDef.desc);
+            renderPalette();
+            updateBoardAppearance();
+          }, `[${pDef.desc}]`));
+        });
+        row2.classList.add('hidden');
+        return;
+      }
+
+      label1.textContent = `${keyName} ダイアトニック7音:`;
+      SCALE_DIATONIC.forEach(sDef => {
+        const isSel = state.scale7Key === sDef.key;
+        items1.appendChild(createChip(sDef.name, isSel, () => {
+          state.scale7Key = sDef.key;
+          playChordPreview(state.keyRoot, sDef.intervals, `${keyName} ${sDef.name}`, sDef.desc);
+          renderPalette();
+          updateBoardAppearance();
+        }, `[${sDef.desc}]`));
+      });
+
+      label2.textContent = `${keyName} 各種スケール:`;
+      SCALE_JAZZ_OTHER.forEach(sDef => {
+        const isSel = state.scale7Key === sDef.key;
+        items2.appendChild(createChip(sDef.name, isSel, () => {
+          state.scale7Key = sDef.key;
+          playChordPreview(state.keyRoot, sDef.intervals, `${keyName} ${sDef.name}`, sDef.desc);
+          renderPalette();
+          updateBoardAppearance();
+        }, `[${sDef.desc}]`));
+      });
+    }
+
+    function getGridTemplate(maxFret) {
+      return `42px repeat(${maxFret}, minmax(32px, 1fr))`;
+    }
+
+    let currentVariations = [];
+    let currentVoicingMap = null;
+
+    function buildFretboardDOM() {
+      const { maxFret } = state;
+      const gridCols = getGridTemplate(maxFret);
+      const wrapper = document.getElementById('fretboard-wrapper');
+      wrapper.style.minWidth = maxFret > 15 ? '820px' : '600px';
+
+      const fretNumbersEl = document.getElementById('fret-numbers');
+      fretNumbersEl.style.gridTemplateColumns = gridCols;
+      fretNumbersEl.innerHTML = '';
+      for (let f = 0; f <= maxFret; f++) {
+        const div = document.createElement('div');
+        div.dataset.fret = f;
+        const isMarker = SINGLE_INLAYS.includes(f) || DOUBLE_INLAYS.includes(f);
+        div.className = 'fret-num transition-opacity ' + (isMarker ? 'font-bold text-[var(--foreground)]' : '');
+        div.textContent = f === 0 ? 'Open' : f;
+        fretNumbersEl.appendChild(div);
+      }
+
+      const inlaysEl = document.getElementById('inlays-layer');
+      inlaysEl.style.gridTemplateColumns = gridCols;
+      inlaysEl.innerHTML = '';
+      for (let f = 0; f <= maxFret; f++) {
+        const cell = document.createElement('div');
+        cell.className = 'relative flex items-center justify-center';
+        if (SINGLE_INLAYS.includes(f)) {
+          const dot = document.createElement('div');
+          dot.className = 'w-3 h-3 rounded-full bg-[#e6dcc8]/35';
+          cell.appendChild(dot);
+        } else if (DOUBLE_INLAYS.includes(f)) {
+          const dotTop = document.createElement('div');
+          dotTop.className = 'w-3 h-3 rounded-full bg-[#e6dcc8]/35 absolute top-[18%]';
+          const dotBot = document.createElement('div');
+          dotBot.className = 'w-3 h-3 rounded-full bg-[#e6dcc8]/35 absolute bottom-[18%]';
+          cell.appendChild(dotTop);
+          cell.appendChild(dotBot);
+        }
+        inlaysEl.appendChild(cell);
+      }
+
+      const stringsContainer = document.getElementById('strings-container');
+      stringsContainer.innerHTML = '';
+
+      STRINGS.forEach((str) => {
+        const row = document.createElement('div');
+        row.className = 'grid relative items-center h-7';
+        row.style.gridTemplateColumns = gridCols;
+
+        const stringLine = document.createElement('div');
+        stringLine.className = 'string-line absolute left-0 right-0 z-0';
+        stringLine.style.height = `${str.gauge}px`;
+        stringLine.style.background = str.num <= 2
+          ? 'linear-gradient(180deg, #e5e7eb, #9ca3af)'
+          : 'repeating-linear-gradient(90deg, #d1d5db 0px, #9ca3af 2px, #6b7280 4px)';
+        row.appendChild(stringLine);
+
+        for (let f = 0; f <= maxFret; f++) {
+          const midi = str.midi + f;
+          const noteIndex = midi % 12;
+
+          const cell = document.createElement('div');
+          cell.dataset.fret = f;
+          cell.dataset.stringIdx = str.idx;
+          cell.dataset.note = noteIndex;
+          cell.className = 'fret-cell relative h-full flex items-center justify-center z-10 cursor-pointer ' +
+            (f === 0
+              ? 'bg-[#1c130d]/90 border-r-[5px] border-[#e7dbc6]'
+              : 'border-r border-[#a1a1aa]/55');
+
+          const btn = document.createElement('button');
+
+          cell.addEventListener('mouseenter', () => {
+            if (state.hoverFret !== f) {
+              state.variationIdx = 0;
+            }
+            state.hoverFret = f;
+            state.hoverStringIdx = str.idx;
+            state.hoverNoteIndex = noteIndex;
+            updateBoardAppearance();
+          });
+
+          cell.addEventListener('click', () => {
+            btn.classList.remove('playing');
+            void btn.offsetWidth;
+            btn.classList.add('playing');
+
+            if (state.noteMode === '1') {
+              state.singleNoteIndex = noteIndex;
+              renderPalette();
+            } else if (state.noteMode === '2' && state.hoverStyle !== 'chord') {
+              const iv = (noteIndex - state.keyRoot + 12) % 12;
+              if (iv !== 0) state.twoNoteInterval = iv;
+              renderPalette();
+            }
+
+            const def = getActiveDefinition();
+            const isChordVoicingMode =
+              state.hoverStyle === 'chord' &&
+              ['3', '4', 'small3', 'small4'].includes(state.noteMode);
+
+            if (isChordVoicingMode && currentVariations.length > 0) {
+              state.variationIdx = (state.variationIdx + 1) % currentVariations.length;
+              updateBoardAppearance();
+              const activeVar = currentVariations[state.variationIdx];
+              playVoicingCells(
+                activeVar.map,
+                def.label,
+                `[${activeVar.name} ${state.variationIdx + 1}/${currentVariations.length} - クリックで次へ]`
+              );
+            } else {
+              const iv = (noteIndex - def.root + 12) % 12;
+              const ivName = getIntervalLabel(iv, def.customLabels);
+              playSingleNote(midi, str.name, f, NOTE_NAMES[noteIndex], ivName);
+            }
+          });
+
+          cell.appendChild(btn);
+          row.appendChild(cell);
+        }
+
+        stringsContainer.appendChild(row);
+      });
+
+      updateBoardAppearance();
+    }
+
+    function updateBoardAppearance() {
+      const def = getActiveDefinition();
+      const { root, intervals, core, customLabels, rootless, label, desc } = def;
+      const mode = state.noteMode;
+      const isHovering = state.hoverFret !== null && state.hoverStringIdx !== null;
+
+      document.getElementById('active-mode-badge').textContent = `${label} (${desc})`;
+      const hoverBadge = document.getElementById('hover-status-badge');
+
+      currentVoicingMap = null;
+      currentVariations = [];
+      let inspectIntervals = [...intervals];
+      let addedInspectIv = null;
+
+      let winStart = 0;
+      let winEnd = state.maxFret;
+      let showFretWindow = false;
+
+      if (isHovering && state.hoverStyle === 'chord') {
+        if (mode === '3' || mode === '4') {
+          const res = solveStrict4FWindowChord(root, intervals, state.hoverStringIdx, state.hoverFret, state.maxFret);
+          currentVariations = res.variations;
+          winStart = res.wStart;
+          winEnd = res.wEnd;
+          showFretWindow = true;
+
+          const vIdx = state.variationIdx % currentVariations.length;
+          const activeVar = currentVariations[vIdx];
+          currentVoicingMap = activeVar.map;
+
+          const str1to6 = formatVoicing1to6(currentVoicingMap);
+          hoverBadge.textContent = `${winStart}F-${winEnd}F: ${str1to6} (${activeVar.name} ${vIdx + 1}/${currentVariations.length})`;
+          hoverBadge.classList.remove('hidden');
+        } else if (mode === 'small3' || mode === 'small4') {
+          const res = solveSmallVoicingIn4FWindow(root, intervals, state.hoverStringIdx, state.hoverFret, state.maxFret);
+          currentVariations = res.variations;
+          winStart = res.wStart;
+          winEnd = res.wEnd;
+          showFretWindow = true;
+
+          const vIdx = state.variationIdx % currentVariations.length;
+          const activeVar = currentVariations[vIdx];
+          currentVoicingMap = activeVar.map;
+
+          const str1to6 = formatVoicing1to6(currentVoicingMap);
+          hoverBadge.textContent = `${winStart}F-${winEnd}F: ${str1to6} (${vIdx + 1}/${currentVariations.length})`;
+          hoverBadge.classList.remove('hidden');
+        } else if (mode === '2') {
+          const hoveredIv = (state.hoverNoteIndex - root + 12) % 12;
+          const pairIvs = hoveredIv === 0 ? [0] : [0, hoveredIv];
+          const res = solveSmallVoicingIn4FWindow(root, pairIvs, state.hoverStringIdx, state.hoverFret, state.maxFret);
+          currentVoicingMap = res.variations[0].map;
+          winStart = res.wStart;
+          winEnd = res.wEnd;
+          showFretWindow = true;
+          hoverBadge.textContent = `${winStart}F-${winEnd}F: R + ${NOTE_NAMES[state.hoverNoteIndex]}`;
+          hoverBadge.classList.remove('hidden');
+        } else if (mode === '5' || mode === '7') {
+          winStart = Math.max(0, Math.min(state.maxFret - 3, state.hoverFret - 1));
+          winEnd = Math.min(state.maxFret, winStart + 3);
+          showFretWindow = true;
+          hoverBadge.textContent = `4F表示: ${winStart}F-${winEnd}F`;
+          hoverBadge.classList.remove('hidden');
+        } else {
+          hoverBadge.classList.add('hidden');
+        }
+      } else if (isHovering && state.hoverStyle === '5f') {
+        winStart = Math.max(0, Math.min(state.maxFret - 4, state.hoverFret - 2));
+        winEnd = Math.min(state.maxFret, winStart + 4);
+        showFretWindow = true;
+        hoverBadge.textContent = `5F表示: ${winStart}F-${winEnd}F`;
+        hoverBadge.classList.remove('hidden');
+      } else if (isHovering && state.hoverStyle === 'inspect') {
+        const hoveredIv = (state.hoverNoteIndex - root + 12) % 12;
+        if (mode === '3' || mode === '4' || mode === 'small3' || mode === 'small4') {
+          if (!intervals.includes(hoveredIv)) {
+            inspectIntervals = [...core, hoveredIv];
+            addedInspectIv = hoveredIv;
+          } else {
+            addedInspectIv = hoveredIv;
+          }
+        } else {
+          addedInspectIv = hoveredIv;
+        }
+        hoverBadge.textContent = `${NOTE_NAMES[state.hoverNoteIndex]} (${getIntervalLabel(hoveredIv, customLabels)})`;
+        hoverBadge.classList.remove('hidden');
+      } else {
+        hoverBadge.classList.add('hidden');
+      }
+
+      const board = document.getElementById('board');
+      if (showFretWindow) {
+        board.classList.add('board-window-active');
+      } else {
+        board.classList.remove('board-window-active');
+      }
+
+      document.querySelectorAll('.fret-num').forEach(el => {
+        const f = parseInt(el.dataset.fret, 10);
+        if (showFretWindow) {
+          el.classList.toggle('is-fret-spotlight', f >= winStart && f <= winEnd);
+          el.classList.toggle('is-fret-dimmed', f < winStart || f > winEnd);
+        } else {
+          el.classList.remove('is-fret-spotlight', 'is-fret-dimmed');
+        }
+      });
+
+      const isScaleMode = (mode === '5' || mode === '7');
+
+      document.querySelectorAll('.fret-cell').forEach(cell => {
+        const f = parseInt(cell.dataset.fret, 10);
+        const sIdx = parseInt(cell.dataset.stringIdx, 10);
+        const noteIndex = parseInt(cell.dataset.note, 10);
+        const btn = cell.firstElementChild;
+
+        if (showFretWindow) {
+          cell.classList.toggle('is-fret-dimmed', f < winStart || f > winEnd);
+        } else {
+          cell.classList.remove('is-fret-dimmed');
+        }
+
+        const interval = (noteIndex - root + 12) % 12;
+        const intervalName = getIntervalLabel(interval, customLabels);
+        const noteName = NOTE_NAMES[noteIndex];
+        btn.textContent = state.labelMode === 'note' ? noteName : intervalName;
+
+        let isBright = false;
+        let isFaintChordTone = false;
+        let isOmittedRoot = false;
+        let isInspectTarget = false;
+
+        if (currentVoicingMap !== null) {
+          if (currentVoicingMap[sIdx] === f) {
+            isBright = true;
+          } else if (intervals.includes(interval)) {
+            isFaintChordTone = true;
+          } else if (rootless && interval === 0) {
+            isOmittedRoot = true;
+          }
+        } else if (isHovering && state.hoverStyle === 'inspect') {
+          isBright = inspectIntervals.includes(interval);
+          isInspectTarget = (interval === addedInspectIv);
+          if (rootless && interval === 0 && !isBright) isOmittedRoot = true;
+        } else {
+          isBright = intervals.includes(interval);
+          if (rootless && interval === 0 && !isBright) isOmittedRoot = true;
+        }
+
+        let colorClass = 'bg-emerald-600 text-white border-white/40';
+        if (isInspectTarget) {
+          colorClass = 'bg-emerald-400 text-slate-950 font-bold border-white ring-2 ring-white/90 shadow-md';
+        } else if (interval === 0) {
+          colorClass = 'bg-amber-500 text-slate-950 font-bold border-white/85 shadow-sm';
+        } else if (interval === 3 && customLabels[3] === '#9') {
+          colorClass = 'bg-rose-500 text-white font-semibold border-white/50';
+        } else if (interval === 3 || interval === 4 || (!isScaleMode && interval === 5 && customLabels[5] !== '11')) {
+          colorClass = 'bg-sky-500 text-white font-semibold border-white/50';
+        } else if (interval === 7 || (!isScaleMode && (interval === 6 || (interval === 8 && customLabels[8] === '#5')))) {
+          colorClass = 'bg-indigo-500 text-white font-semibold border-white/50';
+        } else if (isScaleMode) {
+          colorClass = (interval === 10 || interval === 11)
+            ? 'bg-rose-500 text-white font-semibold border-white/50'
+            : 'bg-emerald-600 text-white border-white/40';
+        } else {
+          colorClass = 'bg-rose-500 text-white font-semibold border-white/50';
+        }
+
+        if (isBright) {
+          const extraRing = currentVoicingMap !== null ? 'ring-2 ring-white/85 scale-105 shadow-md' : '';
+          btn.className = `note-btn w-6 h-6 rounded-full text-xs leading-none flex items-center justify-center border ${colorClass} ${extraRing} hover:scale-110 pointer-events-none`;
+        } else if (isFaintChordTone) {
+          btn.className = `note-btn w-6 h-6 rounded-full text-xs leading-none flex items-center justify-center border ${colorClass} opacity-15 pointer-events-none`;
+        } else if (isOmittedRoot) {
+          const op = currentVoicingMap !== null ? 'opacity-30' : 'opacity-80';
+          btn.className = `note-btn w-6 h-6 rounded-full text-xs leading-none flex items-center justify-center bg-amber-500/15 text-amber-300 border border-dashed border-amber-400/70 ${op} pointer-events-none`;
+        } else {
+          const nonChordOp = state.hoverStyle === 'inspect' && isHovering ? 'opacity-15' : 'opacity-0';
+          btn.className = `note-btn w-6 h-6 rounded-full text-xs leading-none flex items-center justify-center bg-black/70 text-white/70 ${nonChordOp} pointer-events-none border border-white/15`;
+        }
+      });
+    }
+
+    document.getElementById('board').addEventListener('mouseleave', () => {
+      state.hoverFret = null;
+      state.hoverStringIdx = null;
+      state.hoverNoteIndex = null;
+      updateBoardAppearance();
+    });
+
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.noteMode = btn.dataset.mode;
+        state.variationIdx = 0;
+        renderModeButtons();
+        renderPalette();
+        updateBoardAppearance();
+      });
+    });
+
+    document.getElementById('root-select').addEventListener('change', (e) => {
+      const newRoot = parseInt(e.target.value, 10);
+      state.keyRoot = newRoot;
+      state.chordRoot = newRoot;
+      state.singleNoteIndex = newRoot;
+      state.variationIdx = 0;
+      renderPalette();
+      updateBoardAppearance();
+    });
+
+    const btnHoverChord = document.getElementById('btn-hover-chord');
+    const btnHover5F = document.getElementById('btn-hover-5f');
+    const btnHoverInspect = document.getElementById('btn-hover-inspect');
+
+    function setHoverStyle(style) {
+      state.hoverStyle = style;
+      state.variationIdx = 0;
+      const activeCls = 'px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      const inactiveCls = 'px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      btnHoverChord.className = style === 'chord' ? activeCls : inactiveCls;
+      btnHover5F.className = style === '5f' ? activeCls : inactiveCls;
+      btnHoverInspect.className = style === 'inspect' ? activeCls : inactiveCls;
+      updateBoardAppearance();
+    }
+
+    btnHoverChord.addEventListener('click', () => setHoverStyle('chord'));
+    btnHover5F.addEventListener('click', () => setHoverStyle('5f'));
+    btnHoverInspect.addEventListener('click', () => setHoverStyle('inspect'));
+
+    const btnNote = document.getElementById('btn-label-note');
+    const btnInterval = document.getElementById('btn-label-interval');
+    btnNote.addEventListener('click', () => {
+      state.labelMode = 'note';
+      btnNote.className = 'px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      btnInterval.className = 'px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      updateBoardAppearance();
+    });
+    btnInterval.addEventListener('click', () => {
+      state.labelMode = 'interval';
+      btnInterval.className = 'px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      btnNote.className = 'px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      updateBoardAppearance();
+    });
+
+    const btnFrets15 = document.getElementById('btn-frets-15');
+    const btnFrets22 = document.getElementById('btn-frets-22');
+    btnFrets15.addEventListener('click', () => {
+      state.maxFret = 15;
+      btnFrets15.className = 'px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      btnFrets22.className = 'px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      buildFretboardDOM();
+    });
+    btnFrets22.addEventListener('click', () => {
+      state.maxFret = 22;
+      btnFrets22.className = 'px-2 py-1 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+      btnFrets15.className = 'px-2 py-1 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      buildFretboardDOM();
+    });
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      document.documentElement.classList.toggle('light');
+    });
+
+    renderModeButtons();
+    renderPalette();
+    buildFretboardDOM();
+  </script>
+</body>
+</html>
