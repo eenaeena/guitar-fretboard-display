@@ -222,10 +222,10 @@
     </div>
 
     <!-- Single Main Fretboard Container (with SVG Connector Layer for Simultaneous I〜VII Display!) -->
-    <div class="fretboard-scroll overflow-x-auto">
+    <div class="fretboard-scroll overflow-x-auto pb-1">
       <div id="fretboard-wrapper" class="min-w-[520px]">
         <div id="fret-numbers" class="grid text-center text-xs text-[var(--muted-foreground)] font-mono leading-tight mb-0.5"></div>
-        <div id="board" class="relative rounded overflow-hidden border border-[#3e2723] shadow-inner"
+        <div id="board" class="relative rounded border border-[#3e2723] shadow-inner mb-5"
              style="background: linear-gradient(180deg, #3b2314 0%, #2a180d 50%, #3b2314 100%);">
           <!-- Inlay Dots -->
           <div id="inlays-layer" class="absolute inset-0 grid pointer-events-none"></div>
@@ -2184,9 +2184,9 @@
               if (visibleTags.length > 0) {
                 const tInfo = visibleTags[0];
                 tag.textContent = visibleTags.map(t => t.text).join(' / ');
-                // Place 6弦R組 tags below the dot, 5弦R組 tags above the dot so they don't collide!
-                const posClass = tInfo.groupStr === 6 ? '-bottom-2.5' : '-top-2.5';
-                tag.className = `chord-tag absolute ${posClass} left-1/2 -translate-x-1/2 px-1 rounded text-xs font-bold leading-tight pointer-events-none z-30 shadow-md whitespace-nowrap ${tInfo.palette.badgeBg}`;
+                // Always place the chord name tag BELOW the lowest-string note (anchor/root) into the empty space below!
+                // Never place it above (-top) where the chord's own upper-string notes and connector lines live!
+                tag.className = `chord-tag absolute -bottom-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded text-xs font-bold leading-none pointer-events-none z-30 shadow-md whitespace-nowrap border border-black/40 ${tInfo.palette.badgeBg}`;
               }
             }
           }
