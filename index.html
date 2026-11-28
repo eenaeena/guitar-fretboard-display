@@ -1309,8 +1309,18 @@
         : `2分割: ${gLabels.short6} ⇄ ${gLabels.short5}`;
     }
 
+    // Order 3 or 4 2D points around their centroid so they form a clean non-self-intersecting triangle or quadrilateral
+    function orderPolygonVertices(pts) {
+      if (pts.length <= 2) return pts;
+      const cx = pts.reduce((sum, pt) => sum + pt.x, 0) / pts.length;
+      const cy = pts.reduce((sum, pt) => sum + pt.y, 0) / pts.length;
+      return [...pts].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+    }
+
     // =========================================================================
-    // Draw SVG Connector Lines Linking Each Chord's Own Sub-Dots!
+    // Draw SVG Connector Lines & 3-Note (Triangle) / 4-Note (Quadrilateral) Translucent Fill
+    // - 3 notes (Triangle) or 4 notes (Quadrilateral): Fill interior with translucent color!
+    // - 5 or more notes (Pentagon+): Do NOT fill interior (only draw string-ordered connector line).
     // - 6弦ルート組 / 4-3-2弦組 (groupStr === 6): Solid Line (実線)
     // - 5弦ルート組 / 3-2-1弦組 (groupStr === 5): Dashed Line (破線) for clear visual separation when overlapping!
     // =========================================================================
@@ -1325,7 +1335,8 @@
 
       placements.forEach(p => {
         const isDimmed = (highlightDegIdx !== null && highlightDegIdx !== p.degIdx);
-        const opacity = isDimmed ? '0.18' : '0.92';
+        const strokeOpacity = isDimmed ? '0.20' : '0.90';
+        const fillOpacity = isDimmed ? '0.05' : '0.22';
         const points = [];
 
         Object.entries(p.voicing.map)
@@ -1334,6 +1345,7 @@
           .forEach(({ s, f }) => {
             // Connect directly to THIS chord's individual dot inside the fret cell!
             const dotEl = boardEl.querySelector(`.multi-dot[data-deg-idx="${p.degIdx}"][data-string-idx="${s}"][data-fret="${f}"]`)
+                       || boardEl.querySelector(`.fret-cell[data-string-idx="${s}"][data-fret="${f}"] .note-btn`)
                        || boardEl.querySelector(`.fret-cell[data-string-idx="${s}"][data-fret="${f}"]`);
             if (dotEl) {
               const r = dotEl.getBoundingClientRect();
@@ -1344,19 +1356,34 @@
             }
           });
 
-        if (points.length >= 2) {
+        // 3-note (Triangle) or 4-note (Quadrilateral) ONLY: draw translucent filled polygon!
+        // (5+ notes / pentagons+ are intentionally excluded from polygon fill)
+        if (points.length === 3 || points.length === 4) {
+          const hullPts = orderPolygonVertices(points);
+          const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+          polygon.setAttribute('points', hullPts.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' '));
+          polygon.setAttribute('fill', p.palette.stroke);
+          polygon.setAttribute('fill-opacity', fillOpacity);
+          polygon.setAttribute('stroke', p.palette.stroke);
+          polygon.setAttribute('stroke-width', isDimmed ? '1.1' : '1.8');
+          polygon.setAttribute('stroke-opacity', strokeOpacity);
+          if (p.groupStr === 5 && state.posDisplayMode === 'all' && placements.length > 1) {
+            polygon.setAttribute('stroke-dasharray', '4,2.5');
+          }
+          polygon.setAttribute('stroke-linejoin', 'round');
+          svg.appendChild(polygon);
+        } else if (points.length >= 2) {
           const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
           poly.setAttribute('points', points.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' '));
           poly.setAttribute('fill', 'none');
           poly.setAttribute('stroke', p.palette.stroke);
           poly.setAttribute('stroke-width', isDimmed ? '1.2' : '2');
-          if (p.groupStr === 5 && state.posDisplayMode === 'all') {
-            // Dashed line for 5弦R組 / 3-2-1弦組 in Full Display to distinguish from solid lines!
+          if (p.groupStr === 5 && state.posDisplayMode === 'all' && placements.length > 1) {
             poly.setAttribute('stroke-dasharray', '4,2.5');
           }
           poly.setAttribute('stroke-linecap', 'round');
           poly.setAttribute('stroke-linejoin', 'round');
-          poly.setAttribute('opacity', opacity);
+          poly.setAttribute('opacity', strokeOpacity);
           svg.appendChild(poly);
         }
       });
@@ -2285,10 +2312,21 @@
         }
       });
 
-      if (!isAdlibMode && current7Placements.length > 0) {
-        requestAnimationFrame(() => {
-          drawSimultaneousChordShapesSVG(current7Placements, highlightedDegIdxInAll7);
-        });
+      if (!isAdlibMode) {
+        if (current7Placements.length > 0) {
+          requestAnimationFrame(() => {
+            drawSimultaneousChordShapesSVG(current7Placements, highlightedDegIdxInAll7);
+          });
+        } else if (currentVoicingMap !== null) {
+          const singleTarget = state.tableHoverChord || state.pinnedSingleChord;
+          const degIdx = (singleTarget && singleTarget.degIdx !== undefined) ? singleTarget.degIdx : 0;
+          const pal = DEGREE_PALETTE[degIdx % DEGREE_PALETTE.length];
+          requestAnimationFrame(() => {
+            drawSimultaneousChordShapesSVG([
+              { degIdx, groupStr: 6, voicing: { map: currentVoicingMap }, palette: pal }
+            ], null);
+          });
+        }
       }
     }
 
