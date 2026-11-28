@@ -1349,10 +1349,10 @@
           poly.setAttribute('points', points.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' '));
           poly.setAttribute('fill', 'none');
           poly.setAttribute('stroke', p.palette.stroke);
-          poly.setAttribute('stroke-width', isDimmed ? '2.5' : '4.5');
+          poly.setAttribute('stroke-width', isDimmed ? '1.2' : '2');
           if (p.groupStr === 5 && state.posDisplayMode === 'all') {
             // Dashed line for 5弦R組 / 3-2-1弦組 in Full Display to distinguish from solid lines!
-            poly.setAttribute('stroke-dasharray', '6,3');
+            poly.setAttribute('stroke-dasharray', '4,2.5');
           }
           poly.setAttribute('stroke-linecap', 'round');
           poly.setAttribute('stroke-linejoin', 'round');
@@ -2035,11 +2035,11 @@
               return cDist < bDist ? curr : best;
             });
             currentVoicingMap = chosenV.map;
-            modeBadge.textContent = `🎸 ${degree}: ${NOTE_NAMES[root]}${spec.suffix} [${state.voicingType}] (${spec.desc})`;
+            modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix} [${state.voicingType}] (${spec.desc})`;
             hoverBadge.textContent = `${chosenV.name}: ${formatVoicing1to6(currentVoicingMap)} （指板ホバーで別ポジションへ追従）`;
             hoverBadge.classList.remove('hidden');
           } else {
-            modeBadge.textContent = `🎸 ${degree}: ${NOTE_NAMES[root]}${spec.suffix}`;
+            modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix}`;
             hoverBadge.classList.add('hidden');
           }
         } else {
@@ -2073,10 +2073,10 @@
             highlightedDegIdxInAll7 = closestP.degIdx;
             currentVoicingMap = closestP.voicing.map;
             const pGrpName = closestP.groupStr === 6 ? gLabels.short6 : gLabels.short5;
-            hoverBadge.textContent = `${closestP.degree}: ${closestP.symbol} (${pGrpName}) @ ${closestP.voicing.name} ${formatVoicing1to6(closestP.voicing.map)}`;
+            hoverBadge.textContent = `${closestP.symbol} (${pGrpName}) @ ${closestP.voicing.name} ${formatVoicing1to6(closestP.voicing.map)}`;
             hoverBadge.classList.remove('hidden');
           } else {
-            const summaryList = current7Placements.map(p => `${p.degree}:${p.symbol}`).join(' / ');
+            const summaryList = current7Placements.map(p => p.symbol).join(' / ');
             hoverBadge.textContent = `表示中(${current7Placements.length}個): ${summaryList}`;
             hoverBadge.classList.remove('hidden');
           }
@@ -2088,7 +2088,7 @@
               const k = `${anchor.s}-${anchor.f}`;
               if (!rootTagCellMap.has(k)) rootTagCellMap.set(k, []);
               rootTagCellMap.get(k).push({
-                text: `${p.degree}:${p.symbol}`,
+                text: p.symbol,
                 palette: p.palette,
                 degIdx: p.degIdx,
                 groupStr: p.groupStr
