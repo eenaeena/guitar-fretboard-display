@@ -178,22 +178,9 @@
           <button data-vtype="Full" class="vtype-btn px-1.5 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]">Full (5-6弦)</button>
         </div>
 
-        <span class="text-[var(--muted-foreground)] font-semibold">ポジション:</span>
-        <div class="inline-flex rounded border border-[var(--border)] overflow-hidden" title="同ポジション内に6弦R組(3〜4コード)と5弦R組(3〜4コード)の計7コードを集約">
-          <button data-pzone="low" class="pzone-btn px-1.5 py-0.5 text-xs font-bold bg-sky-500 text-slate-950">ロー(0-5F)</button>
-          <button data-pzone="mid" class="pzone-btn px-1.5 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]">ミドル(5-10F)</button>
-          <button data-pzone="high" class="pzone-btn px-1.5 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]">ハイ(8-14F)</button>
-        </div>
-
-        <span class="text-[var(--muted-foreground)] font-semibold">同ポジ表示:</span>
-        <div class="inline-flex rounded border border-[var(--border)] overflow-hidden">
-          <button id="btn-pos-all" class="px-2 py-0.5 text-xs font-bold bg-amber-500 text-slate-950" title="同ポジションの7コード全てを重ねて同時表示（重複セルは2ドット並列＆6弦R実線/5弦R破線で分離）">
-            全表示(7コード同時)
-          </button>
-          <button id="btn-pos-split2" class="px-2 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]" title="クリックするたびに同ポジションの「6弦ルート組」と「5弦ルート組」を交互に切り替えます（指板クリックでも交互切替）">
-            2分割: 6弦R組 ⇄ 5弦R組
-          </button>
-        </div>
+        <span id="backing-guide-pill" class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-medium">
+          3〜6弦ホバー: その弦の近い4ルートコード表示 ／ R音ホバーで単独集中＆クリックでボイシング循環(フル→重複無→R無→5無→R,5無→+9th)
+        </span>
       </div>
 
       <!-- Controls for 🎵 アドリブモード ONLY -->
@@ -421,9 +408,10 @@
       scaleKey: 'ionian',
       mainMode: 'backing',       // Strictly 2 modes: 'backing' (🎸伴奏モード) | 'adlib' (🎵アドリブモード)
       voicingType: 'Shell',      // 'Shell' | 'Small' | 'Rootless' | 'Full'
-      posZone: 'low',            // 'low' (0-5F) | 'mid' (5-10F) | 'high' (8-14F)
-      posDisplayMode: 'all',     // 'all' (同ポジ全表示: 6弦R組+5弦R組の7コード同時) | 'split2' (2分割: 6弦R組 ⇄ 5弦R組 クリック交互)
-      splitActiveStr: 6,         // 6 (6弦ルート組) | 5 (5弦ルート組)
+      lastTrackStrIdx: 5,        // Tracks hovered string on strings 3–6 (s = 2, 3, 4, 5; default 5 = 6弦)
+      lastTrackFret: 3,          // Tracks hovered fret (default 3F)
+      rootCycleCellKey: null,    // '${rStr}-${rFret}' currently hovered/focused for click-to-cycle variations
+      rootCycleIdx: -1,          // -1 = use active voicingType; 0..N-1 = cycle through computeRootCycleVariations!
       showAll7Chords: true,
       adlibSource: 'scale',      // 'scale' | 'penta' | 'chordtone'
       adlibSpan: '4f',           // '4f' | '5f' | 'block' | 'shell_ten' | 'all'
@@ -918,8 +906,9 @@
 
       const results = [];
       const seen = new Set();
-      // For Shell and Full, use 6弦R (s=5), 5弦R (s=4), and 4弦R (s=3)
-      const candStrings = [5, 4, 3];
+      // Support 6弦R (s=5), 5弦R (s=4), 4弦R (s=3), and 3弦R (s=2)!
+      // Naturally: 4弦R has up to 4 notes (strings 4-1), 3弦R has up to 3 notes (strings 3-1)!
+      const candStrings = [5, 4, 3, 2];
 
       candStrings.forEach(rStr => {
         for (let f = 0; f <= maxFret; f++) {
@@ -928,7 +917,7 @@
           if (effectiveType === 'Shell') {
             vMap = computeShellVoicingAtRoot(rStr, f, rootPitch, spec, maxFret);
           } else {
-            const targetCount = rStr === 5 ? 6 : (rStr === 4 ? 5 : 4);
+            const targetCount = rStr === 5 ? 6 : (rStr === 4 ? 5 : (rStr === 3 ? 4 : 3));
             vMap = computeStandardGuitarChordAtRoot(rStr, f, rootPitch, spec.intervals, maxFret, spec.tensionIvs || [], targetCount);
           }
           if (!vMap || Object.keys(vMap).length < 3) continue;
@@ -964,113 +953,364 @@
     }
 
     // =========================================================================
-    // Core Solution: Same-Position 7 Diatonic Chords Partitioned into:
-    // - Shell / Full: 6弦ルート組 (groupStr===6) vs 5弦ルート組 (groupStr===5)
-    // - Small / Rootless: 4-3-2弦組 (groupStr===6) vs 3-2-1弦組 (groupStr===5) on strings 1–4 ONLY!
+    // Helper: Build a single voicing anchored at (rStr, rFret) for any VoicingType
+    // - Supports 6弦R (s=5), 5弦R (s=4), 4弦R (s=3, max 4 notes), 3弦R (s=2, max 3 notes)
+    // - When voicingType === 'Rootless', omits the root note at (rStr, rFret) and records ghostRoot!
     // =========================================================================
-    function getZoneConfig(posZone) {
-      if (posZone === 'low')  return { centerFret: 2.3, minF: 0, maxF: 5,  label: 'ロー(0-5F)' };
-      if (posZone === 'mid')  return { centerFret: 6.8, minF: 4, maxF: 10, label: 'ミドル(5-10F)' };
-      return                         { centerFret: 11.0,minF: 8, maxF: 14, label: 'ハイ(8-14F)' };
-    }
+    function buildVoicingForRootCell(rStr, rFret, rootPitch, spec, voicingType, maxFret) {
+      const thirdIv = spec.third !== undefined ? spec.third : (spec.intervals.includes(3) ? 3 : (spec.intervals.includes(5) ? 5 : 4));
+      const fifthIv = spec.intervals.includes(6) ? 6 : (spec.intervals.includes(8) ? 8 : 7);
+      const hasSeventh = spec.seventh !== undefined || spec.intervals.includes(10) || spec.intervals.includes(11) || spec.intervals.includes(9);
+      const seventhIv = spec.seventh !== undefined ? spec.seventh : (spec.intervals.includes(11) ? 11 : (spec.intervals.includes(9) ? 9 : 10));
 
-    function getGroupSplitLabels(voicingType) {
-      if (voicingType === 'Small' || voicingType === 'Rootless') {
-        return {
-          grp6: '4-3-2弦組',
-          grp5: '3-2-1弦組',
-          short6: '4-3-2弦組',
-          short5: '3-2-1弦組'
-        };
+      let vMap = null;
+      let ghostRoot = null;
+
+      if (voicingType === 'Shell') {
+        vMap = computeShellVoicingAtRoot(rStr, rFret, rootPitch, spec, maxFret);
+      } else if (voicingType === 'Full') {
+        const targetCount = rStr === 5 ? 6 : (rStr === 4 ? 5 : (rStr === 3 ? 4 : 3));
+        vMap = computeStandardGuitarChordAtRoot(rStr, rFret, rootPitch, spec.intervals, maxFret, spec.tensionIvs || [], targetCount);
+        if (!vMap) vMap = computeShellVoicingAtRoot(rStr, rFret, rootPitch, spec, maxFret);
+      } else if (voicingType === 'Small') {
+        if (rStr === 2) {
+          // 3弦R: 3-2-1弦 (3 notes max)
+          vMap = computeShellVoicingAtRoot(2, rFret, rootPitch, spec, maxFret);
+        } else if (rStr === 3) {
+          // 4弦R: 4-3-2弦 (3 notes) or 4-3-2-1弦 (4 notes max)
+          vMap = computeShellVoicingAtRoot(3, rFret, rootPitch, spec, maxFret);
+          if (!vMap) vMap = computeStandardGuitarChordAtRoot(3, rFret, rootPitch, spec.intervals, maxFret, spec.tensionIvs || [], 4);
+        } else {
+          // 5弦R or 6弦R in Small focus mode: compact 3-4 string small voicing right at rFret on strings 1-4 (or shell at rStr)
+          const compacts = computeCompactVoicingList(rootPitch, spec, false, maxFret);
+          if (compacts.length > 0) {
+            const bestC = compacts.reduce((b, c) => Math.abs(c.avgF - rFret) < Math.abs(b.avgF - rFret) ? c : b);
+            vMap = bestC.map;
+          } else {
+            vMap = computeShellVoicingAtRoot(rStr, rFret, rootPitch, spec, maxFret);
+          }
+        }
+      } else if (voicingType === 'Rootless') {
+        ghostRoot = { s: rStr, f: rFret, rootPitch };
+        const compacts = computeCompactVoicingList(rootPitch, spec, true, maxFret);
+        const upperOnly = compacts.filter(c => Object.keys(c.map).every(s => parseInt(s, 10) < rStr));
+        const pool = upperOnly.length > 0 ? upperOnly : compacts;
+        if (pool.length > 0) {
+          const bestC = pool.reduce((b, c) => Math.abs(c.avgF - rFret) < Math.abs(b.avgF - rFret) ? c : b);
+          vMap = { ...bestC.map };
+          delete vMap[rStr];
+        } else {
+          const baseShell = computeShellVoicingAtRoot(rStr, rFret, rootPitch, spec, maxFret);
+          if (baseShell) {
+            vMap = { ...baseShell };
+            delete vMap[rStr];
+            const p5 = (rootPitch + fifthIv) % 12;
+            for (const sTry of [1, 0, 2, 3]) {
+              if (sTry >= rStr || vMap[sTry] !== undefined) continue;
+              const f5 = findClosestFretOnString(sTry, p5, rFret, maxFret);
+              if (f5 !== null && Math.abs(f5 - rFret) <= 2) {
+                vMap[sTry] = f5;
+                break;
+              }
+            }
+          }
+        }
       }
+
+      if (!vMap || Object.keys(vMap).length < 2) return null;
+      const frets = Object.values(vMap);
+      const minF = Math.min(...frets);
+      const maxF = Math.max(...frets);
       return {
-        grp6: '6弦ルート組',
-        grp5: '5弦ルート組',
-        short6: '6弦R組',
-        short5: '5弦R組'
+        map: vMap,
+        ghostRoot,
+        rStr,
+        rStrNum: STRINGS[rStr].num,
+        rFret,
+        minF,
+        maxF,
+        avgF: frets.reduce((a, b) => a + b, 0) / frets.length,
+        name: `${STRINGS[rStr].num}弦${rFret}F-R(${minF}-${maxF}F)`
       };
     }
 
-    function computeSamePosition7Chords(tree, voicingType, posZone, posDisplayMode, splitActiveStr, maxFret) {
-      const zCfg = getZoneConfig(posZone);
-      const centerFret = zCfg.centerFret;
-      const all7 = [];
-      const isCompactUpper = (voicingType === 'Small' || voicingType === 'Rootless');
+    // =========================================================================
+    // Core Feature 1: Display the 4 Nearest Diatonic Root Chords on the Hovered String (Strings 3–6)
+    // - Tracks the mouse pointer's string (3弦〜6弦, s = 2, 3, 4, 5) and fret
+    // - Finds the 4 diatonic roots on that string closest to the pointer
+    // - Naturally limits 4弦R to <=4 notes and 3弦R to <=3 notes!
+    // =========================================================================
+    function computeNearest4ChordsOnString(tree, voicingType, targetStrIdx, refFret, maxFret) {
+      const rStr = Math.max(2, Math.min(5, targetStrIdx));
+      const rootCandidates = [];
 
       tree.forEach((col, degIdx) => {
         const primaryChord = (col.categories['7th_6th'] && col.categories['7th_6th'][0]) ||
                              (col.categories.Triad && col.categories.Triad[0]);
         if (!primaryChord) return;
-
         const { root, spec, symbol } = primaryChord;
-        const allVoicings = getVoicingsForSpec(root, spec, voicingType, maxFret);
-        if (allVoicings.length === 0) return;
 
-        // First determine whether this chord's natural position anchor in this zone is 6弦R or 5弦R
-        let f6Best = 999, f5Best = 999;
         for (let f = 0; f <= maxFret; f++) {
-          if ((STRINGS[5].midi + f) % 12 === root && Math.abs(f - centerFret) < Math.abs(f6Best - centerFret)) f6Best = f;
-          if ((STRINGS[4].midi + f) % 12 === root && Math.abs(f - centerFret) < Math.abs(f5Best - centerFret)) f5Best = f;
-        }
-        const naturalRootGroup = Math.abs(f6Best - centerFret) <= Math.abs(f5Best - centerFret) ? 6 : 5;
-
-        let cands6 = [];
-        let cands5 = [];
-
-        if (isCompactUpper) {
-          cands6 = allVoicings.filter(v => v.laneGroup === 6);
-          cands5 = allVoicings.filter(v => v.laneGroup === 5);
-        } else {
-          cands6 = allVoicings.filter(v => v.rStr === 5);
-          cands5 = allVoicings.filter(v => v.rStr === 4);
-        }
-        if (cands6.length === 0) cands6 = allVoicings;
-        if (cands5.length === 0) cands5 = allVoicings;
-
-        const best6 = cands6.reduce((best, curr) => {
-          const bScore = Math.abs(best.avgF - centerFret) + (isCompactUpper && best.strCount === 4 ? 0.35 : 0);
-          const cScore = Math.abs(curr.avgF - centerFret) + (isCompactUpper && curr.strCount === 4 ? 0.35 : 0);
-          return cScore < bScore ? curr : best;
-        });
-        const best5 = cands5.reduce((best, curr) => {
-          const bScore = Math.abs(best.avgF - centerFret) + (isCompactUpper && best.strCount === 4 ? 0.35 : 0);
-          const cScore = Math.abs(curr.avgF - centerFret) + (isCompactUpper && curr.strCount === 4 ? 0.35 : 0);
-          return cScore < bScore ? curr : best;
-        });
-
-        let groupStr = naturalRootGroup;
-        if (isCompactUpper) {
-          const dist6 = Math.abs(best6.avgF - centerFret);
-          const dist5 = Math.abs(best5.avgF - centerFret);
-          if (Math.abs(dist6 - dist5) > 0.6) {
-            groupStr = dist6 <= dist5 ? 6 : 5;
-          } else {
-            groupStr = naturalRootGroup;
+          if ((STRINGS[rStr].midi + f) % 12 === root) {
+            rootCandidates.push({
+              degIdx,
+              degree: col.degree,
+              symbol,
+              root,
+              spec,
+              rStr,
+              rFret: f,
+              dist: Math.abs(f - refFret),
+              palette: DEGREE_PALETTE[degIdx % DEGREE_PALETTE.length]
+            });
           }
-        } else {
-          const dist6 = Math.abs((best6.rFret !== undefined ? best6.rFret : best6.avgF) - centerFret);
-          const dist5 = Math.abs((best5.rFret !== undefined ? best5.rFret : best5.avgF) - centerFret);
-          groupStr = (dist6 <= dist5) ? 6 : 5;
         }
-
-        const chosenVoicing = (groupStr === 6) ? best6 : best5;
-
-        all7.push({
-          degIdx,
-          degree: col.degree,
-          symbol,
-          root,
-          spec,
-          groupStr, // 6 (6弦R組 / 4-3-2弦組) or 5 (5弦R組 / 3-2-1弦組)
-          voicing: chosenVoicing,
-          palette: DEGREE_PALETTE[degIdx % DEGREE_PALETTE.length]
-        });
       });
 
-      if (posDisplayMode === 'split2') {
-        return all7.filter(p => p.groupStr === splitActiveStr);
+      rootCandidates.sort((a, b) => a.dist - b.dist || a.rFret - b.rFret);
+
+      // Select the 4 closest distinct diatonic chords on this string
+      const selected = [];
+      const usedDeg = new Set();
+      for (const cand of rootCandidates) {
+        if (selected.length >= 4) break;
+        if (usedDeg.has(cand.degIdx)) continue;
+        const vObj = buildVoicingForRootCell(rStr, cand.rFret, cand.root, cand.spec, voicingType, maxFret);
+        if (!vObj) continue;
+        usedDeg.add(cand.degIdx);
+        selected.push({
+          ...cand,
+          groupStr: (selected.length % 2 === 0) ? 6 : 5,
+          voicing: vObj
+        });
       }
-      return all7;
+
+      selected.sort((a, b) => a.rFret - b.rFret);
+      // Alternate groupStr (6 vs 5) along the string so adjacent chords use solid vs dashed lines for visual clarity
+      selected.forEach((item, idx) => {
+        item.groupStr = (idx % 2 === 0) ? 6 : 5;
+      });
+      return selected;
+    }
+
+    // =========================================================================
+    // Core Feature 2: Root-Hover Special Mode & Click-to-Cycle Voicing Variations
+    // When hovering directly on a Root note on strings 3–6, dims all other chords
+    // and cycles through practical voicing variations on each click:
+    //  1. フル (Full)
+    //  2. 重複無 (No duplicate pitch classes: 4-note 1-3-5-7 close/drop2)
+    //  3. R無 (Root omitted: 3-5-7 / 3-5-7-9, with R note shown dimmed!)
+    //  4. 5無 (5th omitted / Shell: 1-3-7)
+    //  5. R,5無 (Root & 5th omitted: 3-7 guide-tone dyad or 3-7-9, with R note shown dimmed!)
+    //  6. +9th/Tension (1-3-7-9 or 3-7-9 tension voicing)
+    //  7. トライアド (1-3-5 Triad)
+    // =========================================================================
+    function computeRootCycleVariations(rStr, rFret, rootPitch, spec, maxFret) {
+      const thirdIv = spec.third !== undefined ? spec.third : (spec.intervals.includes(3) ? 3 : (spec.intervals.includes(5) ? 5 : 4));
+      const fifthIv = spec.intervals.includes(6) ? 6 : (spec.intervals.includes(8) ? 8 : 7);
+      const hasSeventh = spec.seventh !== undefined || spec.intervals.includes(10) || spec.intervals.includes(11) || spec.intervals.includes(9);
+      const seventhIv = spec.seventh !== undefined ? spec.seventh : (spec.intervals.includes(11) ? 11 : (spec.intervals.includes(9) ? 9 : 10));
+      const ninethIv = (spec.tensionIvs && spec.tensionIvs.length > 0)
+        ? spec.tensionIvs[0]
+        : (spec.requiresB5InShell || spec.key === 'm7b5' ? 5 : 2);
+
+      const maxNotesOnStr = rStr + 1; // 6弦R->6, 5弦R->5, 4弦R->4, 3弦R->3
+      const variations = [];
+      const seenKeys = new Set();
+
+      // Helper to search an exact set of target intervals (no duplicate intervals) on strings <= maxS
+      function findExactSubsetVoicing(reqIvs, optIvs, includeRootAtAnchor, maxS) {
+        const allIvs = [...new Set([...reqIvs, ...optIvs])];
+        const wList = [
+          { wStart: Math.max(0, rFret - 1), wEnd: Math.min(maxFret, rFret + 2) },
+          { wStart: Math.max(0, rFret - 2), wEnd: Math.min(maxFret, rFret + 1) },
+          { wStart: Math.max(0, rFret),     wEnd: Math.min(maxFret, rFret + 3) },
+          { wStart: Math.max(0, rFret - 2), wEnd: Math.min(maxFret, rFret + 2) }
+        ];
+        let bestMap = null;
+        let bestScore = 999999;
+
+        wList.forEach(win => {
+          const cands = [];
+          for (let s = 0; s <= maxS; s++) {
+            if (s === rStr) {
+              if (includeRootAtAnchor) {
+                cands.push([{ s, f: rFret, iv: 0 }]);
+              } else {
+                cands.push([]);
+              }
+              continue;
+            }
+            // When anchored on 6th string (rStr === 5), skip the 5th string (s === 4) unless the 5th (fifthIv) is explicitly required,
+            // so 6th-string shell / guide-tone / tension voicings cleanly use strings 4, 3, 2, 1!
+            if (rStr === 5 && s === 4 && !reqIvs.includes(fifthIv)) {
+              cands.push([]);
+              continue;
+            }
+            const list = [];
+            for (let f = win.wStart; f <= win.wEnd; f++) {
+              const iv = ((STRINGS[s].midi + f) % 12 - rootPitch + 12) % 12;
+              if (allIvs.includes(iv)) {
+                list.push({ s, f, iv });
+              }
+            }
+            cands.push(list);
+          }
+
+          function dfs(sIdx, current, usedIvs) {
+            if (sIdx > maxS) {
+              if (current.length < Math.min(2, reqIvs.length)) return;
+              for (const rIv of reqIvs) {
+                if (!usedIvs.has(rIv)) return;
+              }
+              const frets = current.map(c => c.f);
+              const fretted = frets.filter(f => f > 0);
+              const span = fretted.length > 0 ? (Math.max(...fretted) - Math.min(...fretted)) : 0;
+              if (span > 3) return;
+              if (estimateFingersRequired(current) > 4) return;
+
+              const avgF = frets.reduce((a, b) => a + b, 0) / frets.length;
+              const distPenalty = Math.abs(avgF - rFret) * 12;
+              const usedStrings = current.map(c => c.s).sort((a, b) => a - b);
+              let gapPenalty = 0;
+              for (let i = 1; i < usedStrings.length; i++) {
+                const diff = usedStrings[i] - usedStrings[i - 1];
+                if (diff > 1) {
+                  const is6to4 = (usedStrings[i] === 5 && usedStrings[i - 1] === 3);
+                  gapPenalty += is6to4 ? 2 : 35;
+                }
+              }
+              const countBonus = -current.length * 18;
+              const score = distPenalty + gapPenalty + span * 5 + countBonus;
+              if (score < bestScore) {
+                bestScore = score;
+                bestMap = {};
+                current.forEach(c => { bestMap[c.s] = c.f; });
+              }
+              return;
+            }
+
+            if (!(includeRootAtAnchor && sIdx === rStr)) {
+              dfs(sIdx + 1, current, usedIvs);
+            }
+            cands[sIdx].forEach(cand => {
+              if (usedIvs.has(cand.iv)) return;
+              usedIvs.add(cand.iv);
+              current.push(cand);
+              dfs(sIdx + 1, current, usedIvs);
+              current.pop();
+              usedIvs.delete(cand.iv);
+            });
+          }
+
+          dfs(0, [], new Set());
+        });
+
+        return bestMap;
+      }
+
+      function addVar(key, baseLabel, detailLabel, vMap, isRootOmitted) {
+        if (!vMap || Object.keys(vMap).length < 2) return;
+        const mapSignature = `${isRootOmitted ? 'R0:' : 'R1:'}` + [0, 1, 2, 3, 4, 5].map(s => vMap[s] !== undefined ? vMap[s] : 'x').join(',');
+        if (seenKeys.has(mapSignature)) return;
+        seenKeys.add(mapSignature);
+
+        const frets = Object.values(vMap);
+        const minF = Math.min(...frets);
+        const maxF = Math.max(...frets);
+        const idxNum = variations.length + 1;
+        const shortLabel = `${idxNum}.${baseLabel}`;
+        variations.push({
+          key,
+          shortLabel,
+          detailLabel,
+          map: vMap,
+          isRootOmitted: !!isRootOmitted,
+          ghostRoot: isRootOmitted ? { s: rStr, f: rFret, rootPitch } : null,
+          rStr,
+          rFret,
+          minF,
+          maxF,
+          avgF: frets.reduce((a, b) => a + b, 0) / frets.length,
+          name: `${shortLabel} (${STRINGS[rStr].num}弦${rFret}F-R)`
+        });
+      }
+
+      // 1. フル (Full: up to 6 notes on 6弦R, 5 on 5弦R, 4 on 4弦R, 3 on 3弦R)
+      if (rStr >= 3) {
+        const fullTarget = rStr === 5 ? 6 : (rStr === 4 ? 5 : 4);
+        const fullMap = computeStandardGuitarChordAtRoot(rStr, rFret, rootPitch, spec.intervals, maxFret, spec.tensionIvs || [], fullTarget);
+        if (fullMap) {
+          addVar('full', 'フル', `フル(${Object.keys(fullMap).length}音)`, fullMap, false);
+        }
+      }
+
+      // 2. 重複無 (No duplicate pitch classes: 1-3-5-7 on 4 strings, or 1-3-5 on 3弦R)
+      if (hasSeventh && maxNotesOnStr >= 4) {
+        const noDupMap = findExactSubsetVoicing([0, thirdIv, fifthIv, seventhIv], [], true, rStr);
+        if (noDupMap) {
+          addVar('nodup', '重複無(R-3-5-7)', '重複音なし(R-3-5-7の4音)', noDupMap, false);
+        }
+      }
+
+      // 3. R無 (Root omitted: 3-5-7 on strings above root, keeping R dimmed at rStr, rFret!)
+      if (hasSeventh && rStr >= 3) {
+        const upperLimit = rStr === 5 ? 3 : (rStr - 1);
+        const rOmitMap = findExactSubsetVoicing([thirdIv, fifthIv, seventhIv], [], false, upperLimit)
+                      || findExactSubsetVoicing([thirdIv, seventhIv], [fifthIv, ninethIv], false, upperLimit);
+        if (rOmitMap) {
+          addVar('romit', 'R無(3-5-7)', 'ルート省略(3-5-7 / R音は暗表示)', rOmitMap, true);
+        }
+      }
+
+      // 4. 5無 (5th omitted / Shell: R-3-7)
+      if (hasSeventh) {
+        const fifthOmitMap = computeShellVoicingAtRoot(rStr, rFret, rootPitch, spec, maxFret, false)
+                          || findExactSubsetVoicing([0, thirdIv, seventhIv], [], true, rStr);
+        if (fifthOmitMap) {
+          addVar('5omit', '5無(Shell)', '5度省略シェル(R-3-7の3音)', fifthOmitMap, false);
+        }
+      }
+
+      // 5. R,5無 (Root & 5th omitted: 3-7 guide-tone dyad & 3-7-9 rootless tension! R shown dimmed)
+      if (hasSeventh) {
+        const upperLimit = rStr === 5 ? 3 : (rStr - 1);
+        const r5OmitDyad = findExactSubsetVoicing([thirdIv, seventhIv], [], false, upperLimit);
+        if (r5OmitDyad) {
+          addVar('r5omit', 'R,5無(3-7)', 'R・5度省略ガイドトーン(3-7の2音 / R暗表示)', r5OmitDyad, true);
+        }
+        if (rStr >= 3) {
+          const r5Omit9 = findExactSubsetVoicing([thirdIv, seventhIv, ninethIv], [], false, upperLimit);
+          if (r5Omit9) {
+            addVar('r5omit9', 'R,5無+9th', 'R・5度省略+テンション(3-7-9の3音 / R暗表示)', r5Omit9, true);
+          }
+        }
+      }
+
+      // 6. 5無+9th (R-3-7-9: 4-note jazz tension voicing)
+      if (hasSeventh && maxNotesOnStr >= 4) {
+        const shell9Map = findExactSubsetVoicing([0, thirdIv, seventhIv, ninethIv], [], true, rStr);
+        if (shell9Map) {
+          addVar('5omit9', '5無+9th', '5度省略+テンション(R-3-7-9の4音)', shell9Map, false);
+        }
+      }
+
+      // 7. トライアド (R-3-5 Triad on 3 adjacent/compact strings)
+      const triadMap = computeShellVoicingAtRoot(rStr, rFret, rootPitch, { cat: 'Triad', intervals: [0, thirdIv, fifthIv], third: thirdIv }, maxFret)
+                    || findExactSubsetVoicing([0, thirdIv, fifthIv], [], true, rStr);
+      if (triadMap) {
+        addVar('triad', 'Triad(R-3-5)', 'トライアド(R-3-5の3音)', triadMap, false);
+      }
+
+      // 8. R無Triad (3-5 dyad on 3弦R when R is omitted)
+      if (rStr === 2) {
+        const dyad35 = findExactSubsetVoicing([thirdIv, fifthIv], [], false, 1);
+        if (dyad35) {
+          addVar('romit35', 'R無(3-5)', 'ルート省略ダイアド(3-5の2音 / R暗表示)', dyad35, true);
+        }
+      }
+
+      return variations;
     }
 
     // =========================================================================
@@ -1272,41 +1512,16 @@
         state.chordRoot = root;
         state.chordKey = spec.key;
 
-        const zCfg = getZoneConfig(state.posZone);
         const voicings = getVoicingsForSpec(root, spec, state.voicingType, state.maxFret);
         if (voicings.length > 0) {
-          const bestV = voicings.reduce((b, c) => Math.abs(c.avgF - zCfg.centerFret) < Math.abs(b.avgF - zCfg.centerFret) ? c : b);
+          const bestV = voicings.reduce((b, c) => Math.abs(c.avgF - state.lastTrackFret) < Math.abs(b.avgF - state.lastTrackFret) ? c : b);
           playVoicingCells(bestV.map, `${NOTE_NAMES[root]}${spec.suffix}`, `[${state.voicingType}]`);
         } else {
           playChordPreview(root, spec.intervals, `${NOTE_NAMES[root]}${spec.suffix}`, spec.desc);
         }
       }
-      updatePosDisplayButtonsUI();
       renderUniversalChordTable();
       updateBoardAppearance();
-    }
-
-    function updatePosDisplayButtonsUI() {
-      const btnAll = document.getElementById('btn-pos-all');
-      const btnSplit = document.getElementById('btn-pos-split2');
-      const isAllActive = (state.posDisplayMode === 'all' && !state.pinnedSingleChord);
-      const isSplitActive = (state.posDisplayMode === 'split2' && !state.pinnedSingleChord);
-
-      btnAll.className = isAllActive
-        ? 'px-2 py-0.5 text-xs font-bold bg-amber-500 text-slate-950'
-        : 'px-2 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]';
-
-      btnSplit.className = isSplitActive
-        ? 'px-2 py-0.5 text-xs font-bold bg-amber-500 text-slate-950'
-        : 'px-2 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]';
-
-      const gLabels = getGroupSplitLabels(state.voicingType);
-      const curLabel = state.splitActiveStr === 6 ? gLabels.short6 : gLabels.short5;
-      const nextLabel = state.splitActiveStr === 6 ? gLabels.short5 : gLabels.short6;
-
-      btnSplit.textContent = state.posDisplayMode === 'split2'
-        ? `2分割: 現在【${curLabel}】表示中 (クリックで${nextLabel}へ ⇄)`
-        : `2分割: ${gLabels.short6} ⇄ ${gLabels.short5}`;
     }
 
     // Order 3 or 4 2D points around their centroid so they form a clean non-self-intersecting triangle or quadrilateral
@@ -1321,8 +1536,8 @@
     // Draw SVG Connector Lines & 3-Note (Triangle) / 4-Note (Quadrilateral) Translucent Fill
     // - 3 notes (Triangle) or 4 notes (Quadrilateral): Fill interior with translucent color!
     // - 5 or more notes (Pentagon+): Do NOT fill interior (only draw string-ordered connector line).
-    // - 6弦ルート組 / 4-3-2弦組 (groupStr === 6): Solid Line (実線)
-    // - 5弦ルート組 / 3-2-1弦組 (groupStr === 5): Dashed Line (破線) for clear visual separation when overlapping!
+    // - Even index / groupStr===6: Solid Line (実線)
+    // - Odd index / groupStr===5: Dashed Line (破線) for clear visual separation when overlapping!
     // =========================================================================
     function drawSimultaneousChordShapesSVG(placements, highlightDegIdx = null) {
       const svg = document.getElementById('chord-shapes-svg');
@@ -1335,15 +1550,15 @@
 
       placements.forEach(p => {
         const isDimmed = (highlightDegIdx !== null && highlightDegIdx !== p.degIdx);
-        const strokeOpacity = isDimmed ? '0.20' : '0.90';
-        const fillOpacity = isDimmed ? '0.05' : '0.22';
+        // When a Root note is hovered (special mode), dim all other chords strongly!
+        const strokeOpacity = isDimmed ? '0.10' : '0.92';
+        const fillOpacity = isDimmed ? '0.02' : '0.24';
         const points = [];
 
         Object.entries(p.voicing.map)
           .map(([s, f]) => ({ s: parseInt(s, 10), f }))
           .sort((a, b) => b.s - a.s)
           .forEach(({ s, f }) => {
-            // Connect directly to THIS chord's individual dot inside the fret cell!
             const dotEl = boardEl.querySelector(`.multi-dot[data-deg-idx="${p.degIdx}"][data-string-idx="${s}"][data-fret="${f}"]`)
                        || boardEl.querySelector(`.fret-cell[data-string-idx="${s}"][data-fret="${f}"] .note-btn`)
                        || boardEl.querySelector(`.fret-cell[data-string-idx="${s}"][data-fret="${f}"]`);
@@ -1356,8 +1571,9 @@
             }
           });
 
-        // 3-note (Triangle) or 4-note (Quadrilateral) ONLY: draw translucent filled polygon!
-        // (5+ notes / pentagons+ are intentionally excluded from polygon fill)
+        const isFocused = (highlightDegIdx !== null && highlightDegIdx === p.degIdx);
+        const useDash = (!isFocused && p.groupStr === 5 && placements.length > 1);
+
         if (points.length === 3 || points.length === 4) {
           const hullPts = orderPolygonVertices(points);
           const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
@@ -1365,9 +1581,9 @@
           polygon.setAttribute('fill', p.palette.stroke);
           polygon.setAttribute('fill-opacity', fillOpacity);
           polygon.setAttribute('stroke', p.palette.stroke);
-          polygon.setAttribute('stroke-width', isDimmed ? '1.1' : '1.8');
+          polygon.setAttribute('stroke-width', isDimmed ? '1.0' : '1.9');
           polygon.setAttribute('stroke-opacity', strokeOpacity);
-          if (p.groupStr === 5 && state.posDisplayMode === 'all' && placements.length > 1) {
+          if (useDash) {
             polygon.setAttribute('stroke-dasharray', '4,2.5');
           }
           polygon.setAttribute('stroke-linejoin', 'round');
@@ -1377,8 +1593,8 @@
           poly.setAttribute('points', points.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' '));
           poly.setAttribute('fill', 'none');
           poly.setAttribute('stroke', p.palette.stroke);
-          poly.setAttribute('stroke-width', isDimmed ? '1.2' : '2');
-          if (p.groupStr === 5 && state.posDisplayMode === 'all' && placements.length > 1) {
+          poly.setAttribute('stroke-width', isDimmed ? '1.0' : '2.0');
+          if (useDash) {
             poly.setAttribute('stroke-dasharray', '4,2.5');
           }
           poly.setAttribute('stroke-linecap', 'round');
@@ -1782,8 +1998,6 @@
         const runLen = j - i;
         const runFret = higher[i].f;
         const runMinStr = higher[i].s;
-        // A mini-barre on fret `runFret > minFret` is only physically possible if no thinner string (`s < runMinStr`)
-        // is played at a lower fret (`f < runFret`); otherwise that finger would mute the thinner string!
         const hasThinnerStringLowerFret = noteList.some(n => n.s < runMinStr && n.f < runFret);
         if (hasThinnerStringLowerFret) {
           fingers += runLen;
@@ -1893,6 +2107,17 @@
             state.hoverFret = f;
             state.hoverStringIdx = str.idx;
             state.hoverNoteIndex = noteIndex;
+            // Track strings 3–6 (idx 2, 3, 4, 5) for the 4-nearest-roots display!
+            if (str.idx >= 2) {
+              state.lastTrackStrIdx = str.idx;
+            }
+            state.lastTrackFret = f;
+            // Reset root-cycle variation index if moving to a different root cell
+            const newCellKey = `${str.idx}-${f}`;
+            if (state.rootCycleCellKey !== newCellKey) {
+              state.rootCycleCellKey = null;
+              state.rootCycleIdx = -1;
+            }
             updateBoardAppearance();
           });
 
@@ -1914,16 +2139,55 @@
               return;
             }
 
-            // In Backing Mode + 2分割表示 (split2), clicking the fretboard toggles group 6 ⇄ group 5 in the same position!
-            if (state.mainMode === 'backing' && !state.pinnedSingleChord && state.posDisplayMode === 'split2') {
-              state.splitActiveStr = (state.splitActiveStr === 6) ? 5 : 6;
-              const gLabels = getGroupSplitLabels(state.voicingType);
-              const curLabel = state.splitActiveStr === 6 ? gLabels.grp6 : gLabels.grp5;
-              updatePosDisplayButtonsUI();
-              updateBoardAppearance();
-              document.getElementById('note-info').textContent =
-                `2分割交互切替: 同ポジションの【${curLabel}】に切り替えました（指板クリックで交互表示）`;
-              return;
+            // In Backing Mode: if hovering/clicking on a Root note on strings 3–6 (idx 2..5),
+            // cycle rapidly through its voicing variations (①フル → ②重複無 → ③R無 → ④5無 → ⑤R,5無 → ⑥R,5無+9th → ⑦5無+9th → ⑧Triad)!
+            if (state.mainMode === 'backing' && str.idx >= 2) {
+              const tree = buildHarmonyTree();
+              const activeSingle = state.tableHoverChord || state.pinnedSingleChord;
+              let rootChordMatch = null;
+              if (activeSingle && activeSingle.root === noteIndex) {
+                rootChordMatch = {
+                  degIdx: activeSingle.degIdx || 0,
+                  root: activeSingle.root,
+                  spec: activeSingle.spec,
+                  symbol: `${NOTE_NAMES[activeSingle.root]}${activeSingle.spec.suffix}`
+                };
+              } else if (!activeSingle) {
+                const colMatch = tree.find(col => col.root === noteIndex);
+                if (colMatch) {
+                  const primaryChord = (colMatch.categories['7th_6th'] && colMatch.categories['7th_6th'][0]) ||
+                                       (colMatch.categories.Triad && colMatch.categories.Triad[0]);
+                  if (primaryChord) {
+                    rootChordMatch = {
+                      degIdx: colMatch.degIdx,
+                      root: primaryChord.root,
+                      spec: primaryChord.spec,
+                      symbol: primaryChord.symbol
+                    };
+                  }
+                }
+              }
+
+              if (rootChordMatch) {
+                const vars = computeRootCycleVariations(str.idx, f, rootChordMatch.root, rootChordMatch.spec, state.maxFret);
+                if (vars.length > 0) {
+                  const cKey = `${str.idx}-${f}`;
+                  if (state.rootCycleCellKey === cKey) {
+                    state.rootCycleIdx = (state.rootCycleIdx + 1) % vars.length;
+                  } else {
+                    state.rootCycleCellKey = cKey;
+                    state.rootCycleIdx = 0;
+                  }
+                  const activeVar = vars[state.rootCycleIdx];
+                  updateBoardAppearance();
+                  playVoicingCells(
+                    activeVar.map,
+                    `${rootChordMatch.symbol} 【${activeVar.shortLabel} (${state.rootCycleIdx + 1}/${vars.length})】`,
+                    activeVar.detailLabel
+                  );
+                  return;
+                }
+              }
             }
 
             if (state.mainMode === 'backing' && currentVoicingMap && Object.keys(currentVoicingMap).length > 1) {
@@ -1964,12 +2228,14 @@
 
       const multiChordCellMap = new Map();
       const rootTagCellMap = new Map();
+      const dimmedRootCellMap = new Map(); // Stores dimmed Root notes when R無 / R,5無 is active!
       let highlightedDegIdxInAll7 = null;
 
       let activeRoot = state.keyRoot;
       let activeIntervals = sDef.intervals;
       let activeCustomLabels = sDef.labels || {};
       let activeRootless = false;
+      let singleChordGhostRoot = null;
 
       // =====================================================================
       // 🎵 アドリブモード (Adlib Mode)
@@ -2024,7 +2290,7 @@
           }
         } else if (state.adlibSpan === '4f' || state.adlibSpan === '5f') {
           const spanLen = state.adlibSpan === '5f' ? 5 : 4;
-          const refFret = isBoardHovering ? state.hoverFret : 3;
+          const refFret = isBoardHovering ? state.hoverFret : state.lastTrackFret;
           winStart = Math.max(0, Math.min(state.maxFret - spanLen + 1, refFret - 1));
           winEnd = Math.min(state.maxFret, winStart + spanLen - 1);
           showFretWindow = true;
@@ -2036,91 +2302,178 @@
       }
       // =====================================================================
       // 🎸 伴奏モード (Backing Mode)
-      // - Same-Position Full Display ('all'): 6弦R組 + 5弦R組 (or 4-3-2弦組 + 3-2-1弦組) = all 7 chords!
-      // - Same-Position 2-Split Display ('split2'): Click alternates between the 2 groups in the same position!
-      // - Hover on Table / Single Chord: Focuses that chord (and follows fretboard hover across positions!)
+      // - Displays the 4 nearest diatonic root chords on the hovered string (3弦〜6弦)!
+      //   (Naturally <=4 notes on 4弦R, <=3 notes on 3弦R)
+      // - Hovering directly on a Root note enters Special Focus Mode:
+      //   Dims all other chords, and clicking cycles through voicing variations:
+      //   ①フル → ②重複無 → ③R無 → ④5無 → ⑤R,5無(3-7) → ⑥R,5無+9th → ⑦5無+9th → ⑧Triad
+      //   (When R無 / R,5無 is active, the pointer stays on the root and the R note is shown dimmed!)
       // =====================================================================
       else {
         const tree = buildHarmonyTree();
-        const zCfg = getZoneConfig(state.posZone);
         const activeSingleTarget = state.tableHoverChord || state.pinnedSingleChord;
 
         if (activeSingleTarget) {
           document.getElementById('chord-shapes-svg').innerHTML = '';
-          const { root, spec, degree } = activeSingleTarget;
+          const { root, spec } = activeSingleTarget;
           activeRoot = root;
           activeCustomLabels = spec.labels || {};
           activeRootless = (state.voicingType === 'Rootless' && spec.allowRootless);
           activeIntervals = activeRootless ? (spec.rootlessIvs || spec.intervals.filter(iv => iv !== 0)) : spec.intervals;
 
-          const voicings = getVoicingsForSpec(root, spec, state.voicingType, state.maxFret);
-          if (voicings.length > 0) {
-            const targetFret = isBoardHovering ? state.hoverFret : zCfg.centerFret;
-            const chosenV = voicings.reduce((best, curr) => {
-              const bDist = Math.abs(best.avgF - targetFret) + (isBoardHovering && best.rStr !== undefined ? Math.abs(best.rStr - state.hoverStringIdx) * 0.8 : 0);
-              const cDist = Math.abs(curr.avgF - targetFret) + (isBoardHovering && curr.rStr !== undefined ? Math.abs(curr.rStr - state.hoverStringIdx) * 0.8 : 0);
-              return cDist < bDist ? curr : best;
-            });
-            currentVoicingMap = chosenV.map;
-            modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix} [${state.voicingType}] (${spec.desc})`;
-            hoverBadge.textContent = `${chosenV.name}: ${formatVoicing1to6(currentVoicingMap)} （指板ホバーで別ポジションへ追従）`;
-            hoverBadge.classList.remove('hidden');
-          } else {
-            modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix}`;
-            hoverBadge.classList.add('hidden');
+          const isHoveringThisRoot = isBoardHovering && state.hoverStringIdx >= 2 && state.hoverNoteIndex === root;
+          const cKey = isHoveringThisRoot ? `${state.hoverStringIdx}-${state.hoverFret}` : null;
+
+          if (isHoveringThisRoot && state.rootCycleCellKey === cKey && state.rootCycleIdx >= 0) {
+            const vars = computeRootCycleVariations(state.hoverStringIdx, state.hoverFret, root, spec, state.maxFret);
+            if (vars.length > 0) {
+              const activeVar = vars[state.rootCycleIdx % vars.length];
+              currentVoicingMap = activeVar.map;
+              singleChordGhostRoot = activeVar.ghostRoot;
+              modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix} 【${activeVar.shortLabel} (${(state.rootCycleIdx % vars.length) + 1}/${vars.length})】`;
+              hoverBadge.textContent = `${activeVar.detailLabel}: ${formatVoicing1to6(currentVoicingMap)} （クリックで次のボイシングへ切替 ↻）`;
+              hoverBadge.classList.remove('hidden');
+            }
+          }
+
+          if (!currentVoicingMap) {
+            const trackStr = (isBoardHovering && state.hoverStringIdx >= 2) ? state.hoverStringIdx : state.lastTrackStrIdx;
+            const targetFret = isBoardHovering ? state.hoverFret : state.lastTrackFret;
+            const vAtRoot = isHoveringThisRoot
+              ? buildVoicingForRootCell(state.hoverStringIdx, state.hoverFret, root, spec, state.voicingType, state.maxFret)
+              : null;
+            if (vAtRoot) {
+              currentVoicingMap = vAtRoot.map;
+              singleChordGhostRoot = vAtRoot.ghostRoot;
+              modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix} [${state.voicingType}] (${spec.desc})`;
+              hoverBadge.textContent = `${vAtRoot.name}: ${formatVoicing1to6(currentVoicingMap)} （R音クリックでフル→重複無→R無→5無→R,5無...循環 ↻）`;
+              hoverBadge.classList.remove('hidden');
+            } else {
+              const voicings = getVoicingsForSpec(root, spec, state.voicingType, state.maxFret);
+              if (voicings.length > 0) {
+                const chosenV = voicings.reduce((best, curr) => {
+                  const bDist = Math.abs(best.avgF - targetFret) + (best.rStr !== undefined ? Math.abs(best.rStr - trackStr) * 0.8 : 0);
+                  const cDist = Math.abs(curr.avgF - targetFret) + (curr.rStr !== undefined ? Math.abs(curr.rStr - trackStr) * 0.8 : 0);
+                  return cDist < bDist ? curr : best;
+                });
+                currentVoicingMap = chosenV.map;
+                modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix} [${state.voicingType}] (${spec.desc})`;
+                hoverBadge.textContent = `${chosenV.name}: ${formatVoicing1to6(currentVoicingMap)} （指板のR音ホバー＆クリックでボイシング循環）`;
+                hoverBadge.classList.remove('hidden');
+              } else {
+                modeBadge.textContent = `🎸 ${NOTE_NAMES[root]}${spec.suffix}`;
+                hoverBadge.classList.add('hidden');
+              }
+            }
           }
         } else {
-          // Same-Position Multi-Chord Display (Full 7 Chords OR 2-Split)
-          current7Placements = computeSamePosition7Chords(
+          // 4 Nearest Diatonic Root Chords on the Hovered String (Strings 3–6)
+          const trackStr = (isBoardHovering && state.hoverStringIdx >= 2) ? state.hoverStringIdx : state.lastTrackStrIdx;
+          const trackFret = isBoardHovering ? state.hoverFret : state.lastTrackFret;
+          const strNum = STRINGS[trackStr].num;
+          const maxNotesForStr = trackStr === 5 ? 6 : (trackStr === 4 ? 5 : (trackStr === 3 ? 4 : 3));
+
+          current7Placements = computeNearest4ChordsOnString(
             tree,
             state.voicingType,
-            state.posZone,
-            state.posDisplayMode,
-            state.splitActiveStr,
+            trackStr,
+            trackFret,
             state.maxFret
           );
 
-          const gLabels = getGroupSplitLabels(state.voicingType);
-          const curGrpLabel = state.splitActiveStr === 6 ? gLabels.grp6 : gLabels.grp5;
-          const nextGrpLabel = state.splitActiveStr === 6 ? gLabels.short5 : gLabels.short6;
+          // Check if the mouse pointer is directly on one of the Root notes on strings 3–6!
+          let hoveredRootPlacement = null;
+          if (isBoardHovering && state.hoverStringIdx === trackStr) {
+            hoveredRootPlacement = current7Placements.find(p => p.rStr === state.hoverStringIdx && p.rFret === state.hoverFret);
+            // What if the user hovered a diatonic root on this string that wasn't among the initial 4 (e.g. at the edge)?
+            if (!hoveredRootPlacement) {
+              const colMatch = tree.find(col => col.root === state.hoverNoteIndex);
+              if (colMatch) {
+                const primaryChord = (colMatch.categories['7th_6th'] && colMatch.categories['7th_6th'][0]) ||
+                                     (colMatch.categories.Triad && colMatch.categories.Triad[0]);
+                if (primaryChord) {
+                  const vObj = buildVoicingForRootCell(trackStr, state.hoverFret, primaryChord.root, primaryChord.spec, state.voicingType, state.maxFret);
+                  if (vObj) {
+                    hoveredRootPlacement = {
+                      degIdx: colMatch.degIdx,
+                      degree: colMatch.degree,
+                      symbol: primaryChord.symbol,
+                      root: primaryChord.root,
+                      spec: primaryChord.spec,
+                      rStr: trackStr,
+                      rFret: state.hoverFret,
+                      groupStr: 6,
+                      voicing: vObj,
+                      palette: DEGREE_PALETTE[colMatch.degIdx % DEGREE_PALETTE.length]
+                    };
+                    current7Placements.push(hoveredRootPlacement);
+                  }
+                }
+              }
+            }
+          }
 
-          const dispLabel = state.posDisplayMode === 'all'
-            ? `同ポジ全表示(${gLabels.short6}実線+${gLabels.short5}破線)`
-            : `2分割【${curGrpLabel}】(指板クリックで${nextGrpLabel}へ ⇄)`;
+          if (hoveredRootPlacement) {
+            // Special Root Focus Mode: Dim all other voicings, and apply click-cycled voicing variation if clicked!
+            highlightedDegIdxInAll7 = hoveredRootPlacement.degIdx;
+            const cKey = `${hoveredRootPlacement.rStr}-${hoveredRootPlacement.rFret}`;
+            const vars = computeRootCycleVariations(
+              hoveredRootPlacement.rStr,
+              hoveredRootPlacement.rFret,
+              hoveredRootPlacement.root,
+              hoveredRootPlacement.spec,
+              state.maxFret
+            );
 
-          modeBadge.textContent = `🎸 ${keyName} ${sDef.name} [${zCfg.label}・${state.voicingType}]：${dispLabel}`;
-
-          if (isBoardHovering && current7Placements.length > 0) {
-            const directMatch = current7Placements.find(p => p.voicing.map[state.hoverStringIdx] === state.hoverFret);
-            const closestP = directMatch || current7Placements.reduce((best, curr) => {
-              const bDist = Math.abs(best.voicing.avgF - state.hoverFret) + (best.voicing.rStr !== undefined ? Math.abs(best.voicing.rStr - state.hoverStringIdx) * 0.9 : 0);
-              const cDist = Math.abs(curr.voicing.avgF - state.hoverFret) + (curr.voicing.rStr !== undefined ? Math.abs(curr.rStr - state.hoverStringIdx) * 0.9 : 0);
-              return cDist < bDist ? curr : best;
-            });
-            highlightedDegIdxInAll7 = closestP.degIdx;
-            currentVoicingMap = closestP.voicing.map;
-            const pGrpName = closestP.groupStr === 6 ? gLabels.short6 : gLabels.short5;
-            hoverBadge.textContent = `${closestP.symbol} (${pGrpName}) @ ${closestP.voicing.name} ${formatVoicing1to6(closestP.voicing.map)}`;
-            hoverBadge.classList.remove('hidden');
+            if (state.rootCycleCellKey === cKey && state.rootCycleIdx >= 0 && vars.length > 0) {
+              const activeVar = vars[state.rootCycleIdx % vars.length];
+              hoveredRootPlacement.voicing = activeVar;
+              hoveredRootPlacement.cycleLabel = `${activeVar.shortLabel}(${(state.rootCycleIdx % vars.length) + 1}/${vars.length})`;
+              currentVoicingMap = activeVar.map;
+              modeBadge.textContent = `🎸 【R集中・クリック切替】${hoveredRootPlacement.symbol} (${strNum}弦${hoveredRootPlacement.rFret}F-R) ：${activeVar.shortLabel} [${(state.rootCycleIdx % vars.length) + 1}/${vars.length}]`;
+              hoverBadge.textContent = `${activeVar.detailLabel} 1弦→6弦:${formatVoicing1to6(activeVar.map)} （クリックで次の候補へ: フル→重複無→R無→5無→R,5無... ↻）`;
+              hoverBadge.classList.remove('hidden');
+            } else {
+              currentVoicingMap = hoveredRootPlacement.voicing.map;
+              modeBadge.textContent = `🎸 【R集中表示】${hoveredRootPlacement.symbol} (${strNum}弦${hoveredRootPlacement.rFret}F-R・${state.voicingType}) ※他コードを暗転中`;
+              hoverBadge.textContent = `1弦→6弦:${formatVoicing1to6(currentVoicingMap)} （このR音をクリックするたびに フル→重複無→R無→5無→R,5無→+9th を循環表示！）`;
+              hoverBadge.classList.remove('hidden');
+            }
           } else {
-            const summaryList = current7Placements.map(p => p.symbol).join(' / ');
-            hoverBadge.textContent = `表示中(${current7Placements.length}個): ${summaryList}`;
+            const summaryList = current7Placements.map(p => `${p.symbol}(${p.rFret}F)`).join(' / ');
+            modeBadge.textContent = `🎸 ${keyName} ${sDef.name} 【${strNum}弦ルート近傍4コード (最大${maxNotesForStr}音)・${state.voicingType}】`;
+            hoverBadge.textContent = `表示中(${current7Placements.length}個): ${summaryList} （R音にポインタを乗せると単独集中＆クリックでボイシング循環）`;
             hoverBadge.classList.remove('hidden');
           }
 
           current7Placements.forEach(p => {
+            // Tag is anchored at the Root position (p.rStr, p.rFret) or lowest string note
+            const rootKey = (p.rStr !== undefined && p.rFret !== undefined) ? `${p.rStr}-${p.rFret}` : null;
             const entries = Object.entries(p.voicing.map).map(([s, f]) => ({ s: parseInt(s, 10), f }));
-            const anchor = entries.sort((a, b) => b.s - a.s)[0];
-            if (anchor) {
-              const k = `${anchor.s}-${anchor.f}`;
-              if (!rootTagCellMap.has(k)) rootTagCellMap.set(k, []);
-              rootTagCellMap.get(k).push({
-                text: p.symbol,
+            const lowestEntry = entries.sort((a, b) => b.s - a.s)[0];
+            const tagKey = rootKey || (lowestEntry ? `${lowestEntry.s}-${lowestEntry.f}` : null);
+
+            if (tagKey) {
+              if (!rootTagCellMap.has(tagKey)) rootTagCellMap.set(tagKey, []);
+              rootTagCellMap.get(tagKey).push({
+                text: p.cycleLabel ? `${p.symbol} [${p.cycleLabel}]` : p.symbol,
                 palette: p.palette,
                 degIdx: p.degIdx,
                 groupStr: p.groupStr
               });
             }
+
+            // If this chord's root is omitted (R無 / R,5無 / Rootless), record its dimmed ghost root at (p.rStr, p.rFret)!
+            if (p.voicing.ghostRoot) {
+              const gk = `${p.voicing.ghostRoot.s}-${p.voicing.ghostRoot.f}`;
+              dimmedRootCellMap.set(gk, {
+                degIdx: p.degIdx,
+                root: p.root,
+                palette: p.palette,
+                symbol: p.symbol
+              });
+            }
+
             entries.forEach(({ s, f }) => {
               const k = `${s}-${f}`;
               if (!multiChordCellMap.has(k)) multiChordCellMap.set(k, []);
@@ -2137,7 +2490,6 @@
         board.classList.remove('board-window-active');
       }
 
-      const zCfg = getZoneConfig(state.posZone);
       document.querySelectorAll('.fret-num').forEach(el => {
         const f = parseInt(el.dataset.fret, 10);
         if (state.mainMode === 'adlib' && showFretWindow) {
@@ -2148,7 +2500,9 @@
           el.classList.toggle('is-fret-spotlight', inAnyBlockFret);
           el.classList.toggle('is-fret-dimmed', !inAnyBlockFret);
         } else if (state.mainMode === 'backing' && current7Placements.length > 0) {
-          el.classList.toggle('is-fret-spotlight', f >= zCfg.minF && f <= zCfg.maxF);
+          const minPlacedF = Math.min(...current7Placements.map(p => Math.min(p.rFret, p.voicing.minF)));
+          const maxPlacedF = Math.max(...current7Placements.map(p => Math.max(p.rFret, p.voicing.maxF)));
+          el.classList.toggle('is-fret-spotlight', f >= minPlacedF && f <= maxPlacedF);
           el.classList.remove('is-fret-dimmed');
         } else {
           el.classList.remove('is-fret-spotlight', 'is-fret-dimmed');
@@ -2171,48 +2525,65 @@
         multiWrap.className = 'multi-dots-wrap hidden';
         tag.className = 'chord-tag hidden';
 
-        // 1. Same-Position Multi-Chord Backing Mode (Full 7 Chords or 2-Split)
+        // 1. Multi-Chord Backing Mode (4 Nearest Root Chords on Hovered String & Root-Hover Focus Mode)
         if (!isAdlibMode && current7Placements.length > 0) {
           const placedList = multiChordCellMap.get(cellKey);
           const tagList = rootTagCellMap.get(cellKey);
+          const ghostRootInfo = dimmedRootCellMap.get(cellKey);
 
           btn.className = 'hidden';
 
-          if (placedList && placedList.length > 0) {
+          if ((placedList && placedList.length > 0) || ghostRootInfo) {
             multiWrap.className = 'multi-dots-wrap flex items-center justify-center gap-0.5 pointer-events-none z-20';
-            const isMultiInCell = placedList.length > 1;
+            const isMultiInCell = (placedList ? placedList.length : 0) > 1;
 
-            placedList.forEach(p => {
-              const isDimmed = (highlightedDegIdxInAll7 !== null && p.degIdx !== highlightedDegIdxInAll7);
-              const iv = (noteIndex - p.root + 12) % 12;
-              const ivName = getIntervalLabel(iv, p.spec.labels || {});
+            if (placedList && placedList.length > 0) {
+              placedList.forEach(p => {
+                const isDimmed = (highlightedDegIdxInAll7 !== null && p.degIdx !== highlightedDegIdxInAll7);
+                const iv = (noteIndex - p.root + 12) % 12;
+                const ivName = getIntervalLabel(iv, p.spec.labels || {});
+                const noteName = NOTE_NAMES[noteIndex];
+
+                const subDot = document.createElement('span');
+                subDot.dataset.degIdx = p.degIdx;
+                subDot.dataset.stringIdx = sIdx;
+                subDot.dataset.fret = f;
+                subDot.textContent = state.labelMode === 'note' ? noteName : ivName;
+                subDot.style.backgroundColor = p.palette.hex;
+                subDot.style.color = '#0f172a';
+                const borderStyle = (p.groupStr === 5 && highlightedDegIdxInAll7 === null) ? 'border-dashed border-white' : 'border-solid border-white';
+                const offsetStyle = isMultiInCell ? (p.groupStr === 6 ? '-translate-y-0.5' : 'translate-y-0.5') : '';
+                const sizeClass = isMultiInCell ? 'w-4 h-4' : 'w-5 h-5';
+
+                subDot.className = `multi-dot ${sizeClass} ${offsetStyle} rounded-full text-xs font-bold leading-none flex items-center justify-center border-2 ${borderStyle} shadow-md transition-opacity ${
+                  isDimmed ? 'opacity-15 scale-90' : 'opacity-100 scale-105'
+                }`;
+                multiWrap.appendChild(subDot);
+              });
+            }
+
+            // Render dimmed Root note when R無 / R,5無 / Rootless is active at this root position!
+            if (ghostRootInfo && (!placedList || !placedList.some(p => p.degIdx === ghostRootInfo.degIdx))) {
+              const isOtherDimmed = (highlightedDegIdxInAll7 !== null && ghostRootInfo.degIdx !== highlightedDegIdxInAll7);
               const noteName = NOTE_NAMES[noteIndex];
-
-              const subDot = document.createElement('span');
-              subDot.dataset.degIdx = p.degIdx;
-              subDot.dataset.stringIdx = sIdx;
-              subDot.dataset.fret = f;
-              subDot.textContent = state.labelMode === 'note' ? noteName : ivName;
-              subDot.style.backgroundColor = p.palette.hex;
-              subDot.style.color = '#0f172a';
-              // Visual separation: 6弦R組 has solid white border, 5弦R組 has dashed border & slight vertical offset when sharing a cell!
-              const borderStyle = (p.groupStr === 5 && state.posDisplayMode === 'all') ? 'border-dashed border-white' : 'border-solid border-white';
-              const offsetStyle = isMultiInCell ? (p.groupStr === 6 ? '-translate-y-0.5' : 'translate-y-0.5') : '';
-              const sizeClass = isMultiInCell ? 'w-4 h-4' : 'w-5 h-5';
-
-              subDot.className = `multi-dot ${sizeClass} ${offsetStyle} rounded-full text-xs font-bold leading-none flex items-center justify-center border-2 ${borderStyle} shadow-md ${
-                isDimmed ? 'opacity-20 scale-90' : 'opacity-100 scale-105'
+              const ghostDot = document.createElement('span');
+              ghostDot.dataset.stringIdx = sIdx;
+              ghostDot.dataset.fret = f;
+              ghostDot.textContent = state.labelMode === 'note' ? noteName : 'R';
+              ghostDot.style.backgroundColor = 'rgba(15, 23, 42, 0.78)';
+              ghostDot.style.color = ghostRootInfo.palette.hex;
+              ghostDot.style.borderColor = ghostRootInfo.palette.hex;
+              ghostDot.className = `w-5 h-5 rounded-full text-xs font-bold leading-none flex items-center justify-center border-2 border-dashed shadow-inner ${
+                isOtherDimmed ? 'opacity-10 scale-90' : 'opacity-50 scale-95'
               }`;
-              multiWrap.appendChild(subDot);
-            });
+              multiWrap.appendChild(ghostDot);
+            }
 
             if (tagList && tagList.length > 0) {
               const visibleTags = tagList.filter(t => highlightedDegIdxInAll7 === null || t.degIdx === highlightedDegIdxInAll7);
               if (visibleTags.length > 0) {
                 const tInfo = visibleTags[0];
                 tag.textContent = visibleTags.map(t => t.text).join(' / ');
-                // Always place the chord name tag BELOW the lowest-string note (anchor/root) into the empty space below!
-                // Never place it above (-top) where the chord's own upper-string notes and connector lines live!
                 tag.className = `chord-tag absolute -bottom-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded text-xs font-bold leading-none pointer-events-none z-30 shadow-md whitespace-nowrap border border-black/40 ${tInfo.palette.badgeBg}`;
               }
             }
@@ -2248,6 +2619,7 @@
         let isBright = false;
         let isShellAdjacentTension = false;
         let isAdlibSurroundingNote = false;
+        let isSingleGhostRoot = false;
 
         if (isAdlibMode) {
           if (activeBlockPat !== null) {
@@ -2280,6 +2652,8 @@
         } else {
           if (currentVoicingMap !== null && currentVoicingMap[sIdx] === f) {
             isBright = true;
+          } else if (singleChordGhostRoot && singleChordGhostRoot.s === sIdx && singleChordGhostRoot.f === f) {
+            isSingleGhostRoot = true;
           }
         }
 
@@ -2303,6 +2677,8 @@
         if (isBright) {
           const extraRing = (currentVoicingMap !== null || activeBlockPat !== null || showFretWindow) ? 'ring-2 ring-white/90 scale-105 shadow-md' : '';
           btn.className = `note-btn w-5 h-5 rounded-full text-xs leading-none flex items-center justify-center border ${colorClass} ${extraRing} pointer-events-none`;
+        } else if (isSingleGhostRoot) {
+          btn.className = 'note-btn w-5 h-5 rounded-full text-xs font-bold leading-none flex items-center justify-center border-2 border-dashed border-amber-400 bg-slate-950/80 text-amber-300 opacity-50 pointer-events-none';
         } else if (isShellAdjacentTension) {
           btn.className = 'note-btn note-shell-tension w-5 h-5 rounded-full text-xs font-bold leading-none flex items-center justify-center pointer-events-none scale-105';
         } else if (isAdlibSurroundingNote) {
@@ -2333,6 +2709,8 @@
     function syncSelectionToCurrentScale() {
       state.pinnedSingleChord = null;
       state.tableHoverChord = null;
+      state.rootCycleCellKey = null;
+      state.rootCycleIdx = -1;
       state.showAll7Chords = true;
       state.chordRoot = state.keyRoot;
       state.pentaRoot = state.keyRoot;
@@ -2342,7 +2720,6 @@
         state.pentaRoot = pentas[0].root;
         state.pentaKey = pentas[0].typeKey;
       }
-      updatePosDisplayButtonsUI();
     }
 
     function setMainMode(mode) {
@@ -2363,56 +2740,17 @@
       btn.addEventListener('click', () => setMainMode(btn.dataset.mainmode));
     });
 
-    // Same-Position Full Display vs 2-Split Display Buttons
-    document.getElementById('btn-pos-all').addEventListener('click', () => {
-      state.posDisplayMode = 'all';
-      state.pinnedSingleChord = null;
-      state.tableHoverChord = null;
-      updatePosDisplayButtonsUI();
-      renderUniversalChordTable();
-      updateBoardAppearance();
-    });
-
-    document.getElementById('btn-pos-split2').addEventListener('click', () => {
-      if (state.posDisplayMode === 'split2' && !state.pinnedSingleChord) {
-        // Toggle between 6弦R組 and 5弦R組 in the same position!
-        state.splitActiveStr = (state.splitActiveStr === 6) ? 5 : 6;
-      } else {
-        state.posDisplayMode = 'split2';
-        state.pinnedSingleChord = null;
-        state.tableHoverChord = null;
-      }
-      updatePosDisplayButtonsUI();
-      renderUniversalChordTable();
-      updateBoardAppearance();
-    });
-
     // Voicing Type Switch ('Shell' | 'Small' | 'Rootless' | 'Full')
     document.querySelectorAll('.vtype-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.voicingType = btn.dataset.vtype;
+        state.rootCycleCellKey = null;
+        state.rootCycleIdx = -1;
         document.querySelectorAll('.vtype-btn').forEach(b => {
           b.className = b.dataset.vtype === state.voicingType
             ? 'vtype-btn px-1.5 py-0.5 text-xs font-bold bg-emerald-500 text-slate-950'
             : 'vtype-btn px-1.5 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]';
         });
-        updatePosDisplayButtonsUI();
-        renderUniversalChordTable();
-        updateBoardAppearance();
-      });
-    });
-
-    // Position Zone Switch ('low' | 'mid' | 'high')
-    document.querySelectorAll('.pzone-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.posZone = btn.dataset.pzone;
-        state.pinnedSingleChord = null;
-        document.querySelectorAll('.pzone-btn').forEach(b => {
-          b.className = b.dataset.pzone === state.posZone
-            ? 'pzone-btn px-1.5 py-0.5 text-xs font-bold bg-sky-500 text-slate-950'
-            : 'pzone-btn px-1.5 py-0.5 text-xs font-medium bg-[var(--card)] text-[var(--foreground)]';
-        });
-        updatePosDisplayButtonsUI();
         renderUniversalChordTable();
         updateBoardAppearance();
       });
