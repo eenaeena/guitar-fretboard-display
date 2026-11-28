@@ -145,6 +145,10 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <button id="btn-sound-toggle" class="px-2 py-0.5 rounded border border-emerald-500/60 bg-emerald-500 text-slate-950 font-bold transition shadow-sm" title="クリック時のギター音再生 ON/OFF（音が出ない場合は一度OFF→ONをクリックするとオーディオが有効化されます）">
+          🔊 音ON
+        </button>
+
         <div class="inline-flex rounded border border-[var(--border)] overflow-hidden">
           <button id="btn-label-note" class="px-1.5 py-0.5 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">音名</button>
           <button id="btn-label-interval" class="px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">度数</button>
@@ -427,6 +431,7 @@
       hoverNoteIndex: null,
       tableHoverChord: null,     // { degIdx, root, spec } when hovering over a cell in the Universal Chord Table
       pinnedSingleChord: null,   // { degIdx, root, spec } when a chord in the table is clicked
+      soundEnabled: true,        // Sound ON/OFF toggle
       labelMode: 'note',
       maxFret: 15
     };
@@ -1885,21 +1890,42 @@
       }
     }
 
-    // Web Audio API synth
+    // Web Audio API synth (with Safari / macOS / iOS suspended-context unlock & master compressor)
     let audioCtx = null;
+    let masterOut = null;
+
     function ensureAudio() {
       if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
+        audioCtx = new AudioContextClass();
+        const comp = audioCtx.createDynamicsCompressor();
+        comp.threshold.setValueAtTime(-18, audioCtx.currentTime);
+        comp.knee.setValueAtTime(12, audioCtx.currentTime);
+        comp.ratio.setValueAtTime(4, audioCtx.currentTime);
+        comp.attack.setValueAtTime(0.003, audioCtx.currentTime);
+        comp.release.setValueAtTime(0.2, audioCtx.currentTime);
+        comp.connect(audioCtx.destination);
+        masterOut = comp;
       }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
+      if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        // Play a tiny silent 1-frame buffer to unlock iOS / Safari Web Audio immediately on user gesture
+        try {
+          const buf = audioCtx.createBuffer(1, 1, 22050);
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf;
+          src.connect(audioCtx.destination);
+          src.start(0);
+        } catch (e) {}
+        return audioCtx.resume();
       }
+      return Promise.resolve();
     }
 
-    function triggerPluck(midi, delay = 0, gainLevel = 0.22) {
-      ensureAudio();
+    function schedulePluckNow(midi, delay = 0, gainLevel = 0.34) {
+      if (!audioCtx || !state.soundEnabled) return;
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
-      const now = audioCtx.currentTime + delay;
+      const now = audioCtx.currentTime + delay + 0.005;
 
       const osc1 = audioCtx.createOscillator();
       const osc2 = audioCtx.createOscillator();
@@ -1910,25 +1936,38 @@
       osc2.type = 'sawtooth';
       osc1.frequency.setValueAtTime(freq, now);
       osc2.frequency.setValueAtTime(freq, now);
-      osc2.detune.setValueAtTime(3, now);
+      osc2.detune.setValueAtTime(4, now);
 
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(freq * 5.5, now);
-      filter.frequency.exponentialRampToValueAtTime(freq * 1.4, now + 0.35);
+      filter.frequency.setValueAtTime(freq * 6.0, now);
+      filter.frequency.exponentialRampToValueAtTime(freq * 1.6, now + 0.45);
 
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(gainLevel, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.3);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.45);
 
       osc1.connect(filter);
       osc2.connect(filter);
       filter.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(masterOut || audioCtx.destination);
 
       osc1.start(now);
       osc2.start(now);
-      osc1.stop(now + 1.35);
-      osc2.stop(now + 1.35);
+      osc1.stop(now + 1.5);
+      osc2.stop(now + 1.5);
+    }
+
+    function triggerPluck(midi, delay = 0, gainLevel = 0.34) {
+      if (!state.soundEnabled) return;
+      const p = ensureAudio();
+      if (!p) return;
+      if (audioCtx && audioCtx.state === 'running') {
+        schedulePluckNow(midi, delay, gainLevel);
+      } else {
+        p.then(() => {
+          schedulePluckNow(midi, delay, gainLevel);
+        });
+      }
     }
 
     function playSingleNote(midi, stringName, fret, noteName, intervalName) {
@@ -2812,6 +2851,24 @@
       renderAdlibSubbar();
       renderUniversalChordTable();
       updateBoardAppearance();
+    });
+
+    const btnSoundToggle = document.getElementById('btn-sound-toggle');
+    btnSoundToggle.addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      if (state.soundEnabled) {
+        btnSoundToggle.textContent = '🔊 音ON';
+        btnSoundToggle.className = 'px-2 py-0.5 rounded border border-emerald-500/60 bg-emerald-500 text-slate-950 font-bold transition shadow-sm';
+        // Play a gentle confirmation harmonic chime (E4 - B4 - E5) to unlock & confirm audio output!
+        triggerPluck(64, 0, 0.28);
+        triggerPluck(71, 0.05, 0.25);
+        triggerPluck(76, 0.10, 0.25);
+        document.getElementById('note-info').textContent = 'サウンド再生: ON （指板やコード表をクリックするとギター音が鳴ります）';
+      } else {
+        btnSoundToggle.textContent = '🔇 音OFF';
+        btnSoundToggle.className = 'px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] font-medium transition';
+        document.getElementById('note-info').textContent = 'サウンド再生: OFF （消音モード）';
+      }
     });
 
     const btnNote = document.getElementById('btn-label-note');
