@@ -155,7 +155,7 @@
 
         <div class="inline-flex rounded border border-[var(--border)] overflow-hidden">
           <button id="btn-frets-15" class="px-1.5 py-0.5 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">15F</button>
-          <button id="btn-frets-22" class="px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">22F</button>
+          <button id="btn-frets-24" class="px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]">24F</button>
         </div>
       </div>
     </div>
@@ -168,7 +168,7 @@
       </div>
       <ol class="space-y-1 text-[var(--foreground)]/90 leading-relaxed">
         <li>1. Key と Scale を曲に合わせます。</li>
-        <li>2. 必要に応じて 15F / 22F・音ON/OFF を選びます。</li>
+        <li>2. 必要に応じて 15F / 24F・音ON/OFF を選びます。</li>
         <li>3. 「音名」か「度数（1・3・5・7など）」かを選びます。</li>
         <li>4. 「伴奏モード」か「アドリブモード」かを選びます（詳細は下）。</li>
         <li>5. 伴奏モードは 3〜6弦にホバーする（マウスポインタを乗せる）と、その弦上で近い4コードを図形表示します（3音＝三角形、4音＝四角形を薄く色付け）。</li>
@@ -2088,7 +2088,7 @@
       const { maxFret } = state;
       const gridCols = getGridTemplate(maxFret);
       const wrapper = document.getElementById('fretboard-wrapper');
-      wrapper.style.minWidth = maxFret > 15 ? '720px' : '520px';
+      wrapper.style.minWidth = maxFret > 15 ? '760px' : '520px';
 
       const fretNumbersEl = document.getElementById('fret-numbers');
       fretNumbersEl.style.gridTemplateColumns = gridCols;
@@ -2881,17 +2881,17 @@
     });
 
     const btnFrets15 = document.getElementById('btn-frets-15');
-    const btnFrets22 = document.getElementById('btn-frets-22');
+    const btnFrets24 = document.getElementById('btn-frets-24');
     btnFrets15.addEventListener('click', () => {
       state.maxFret = 15;
       btnFrets15.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
-      btnFrets22.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
+      btnFrets24.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
       renderUniversalChordTable();
       buildFretboardDOM();
     });
-    btnFrets22.addEventListener('click', () => {
-      state.maxFret = 22;
-      btnFrets22.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
+    btnFrets24.addEventListener('click', () => {
+      state.maxFret = 24;
+      btnFrets24.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]';
       btnFrets15.className = 'px-1.5 py-0.5 text-xs font-medium bg-[var(--background)] text-[var(--muted-foreground)]';
       renderUniversalChordTable();
       buildFretboardDOM();
